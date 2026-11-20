@@ -613,6 +613,22 @@ pub const BITAXE_GAMMA_TURBO: Profile = Profile {
     ..BITAXE_GAMMA
 };
 
+/// StarMiner (awxhw/StarMiner, "bitaxeGamma601a", CERN-OHL-S): a Bitaxe
+/// Gamma for a 12 V supply. Its ESP-Miner fork stores board version
+/// "601a" and family `GammaV2`: one BM1370, EMC2101 with the Gamma's
+/// diode values (ideality 0x24, beta 0x00), one TPS546 with a 12 V input
+/// window ([`tps546::Config::STARMINER_12V`]), 40 W, +5 W offset. The
+/// Gamma's parts on the Gamma's pins: only the regulator's input reading
+/// tells the two apart. Never run on WarpAxe yet (a user offered to test,
+/// 2026-11-20).
+pub const BITAXE_STARMINER: Profile = Profile {
+    name: "bitaxe-starminer",
+    model: "StarMiner (Gamma 601a, 12 V)",
+    vr: Vr::Tps546(tps546::Config::STARMINER_12V),
+    nominal_voltage_v: 12,
+    ..BITAXE_GAMMA
+};
+
 /// The Bitaxe Color carriers (Naja Duo, Gamma Hex): I²C on 44/43 and
 /// the ST7789 over the same i80 pins as the LilyGO T-Display-S3
 /// (ESP-Miner `BITAXE_COLOR_PINS`, `ST7789_I80_PINS`), chip power
@@ -1371,6 +1387,7 @@ pub const ALL: &[Profile] = &[
     BITAXE_GAMMA,
     BITAXE_GAMMA_DUO,
     BITAXE_GAMMA_TURBO,
+    BITAXE_STARMINER,
     BITAXE_NAJA_DUO,
     BITAXE_GAMMA_HEX,
     BITFORGE_NANO,
@@ -1468,6 +1485,7 @@ mod tests {
             &BITAXE_GAMMA,
             &BITAXE_GAMMA_DUO,
             &BITAXE_GAMMA_TURBO,
+            &BITAXE_STARMINER,
             &BITAXE_NAJA_DUO,
             &BITAXE_GAMMA_HEX,
             &BITFORGE_NANO,
@@ -1601,6 +1619,35 @@ mod tests {
             assert!(!c.frequency_options.is_empty(), "{}", p.name);
         }
         assert_eq!(BITAXE_GAMMA_DUO.tps546(), Some(tps546::Config::BITAXE_5V));
+        // The StarMiner: the Gamma but for the regulator's input window.
+        let (g, s) = (&BITAXE_GAMMA, &BITAXE_STARMINER);
+        assert_eq!(
+            (s.uart_tx, s.uart_rx, s.asic_reset, s.i2c),
+            (g.uart_tx, g.uart_rx, g.asic_reset, g.i2c)
+        );
+        assert_eq!(
+            (s.asic, s.asic_count, s.thermal, s.display),
+            (g.asic, g.asic_count, g.thermal, g.display)
+        );
+        assert_eq!(
+            (s.max_power_w, s.power_offset_w, s.nominal_voltage_v),
+            (40, 5.0, 12)
+        );
+        let (v5, v12) = (tps546::Config::BITAXE_5V, s.tps546().unwrap());
+        assert_eq!(
+            (v12.vin_on, v12.vin_off, v12.vin_uv_warn, v12.vin_ov_fault),
+            (11.0, 10.5, 11.0, 14.0)
+        );
+        assert_eq!(
+            tps546::Config {
+                vin_on: v5.vin_on,
+                vin_off: v5.vin_off,
+                vin_uv_warn: v5.vin_uv_warn,
+                vin_ov_fault: v5.vin_ov_fault,
+                ..v12
+            },
+            v5
+        );
         assert_eq!(BITAXE_GAMMA_TURBO.tps546().unwrap().stack_config, 0x0001);
         assert_eq!(BITAXE_GAMMA_HEX.tps546().unwrap().stack_config, 0x0003);
         assert_eq!(BITAXE_GAMMA_HEX.asic_count, 6);

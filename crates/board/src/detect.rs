@@ -13,8 +13,8 @@
 
 use crate::profile::{
     Profile, BITAXE_GAMMA, BITAXE_GAMMA_DUO, BITAXE_GAMMA_HEX, BITAXE_GAMMA_TURBO, BITAXE_NAJA_DUO,
-    BITFORGE_NANO, NERDAXE_GAIA, NERDAXE_GAMMA, NERDNOS, NERDOCTAXE_GAMMA, NERDQAXE_PLUSPLUS,
-    NERDQAXE_PLUSPLUS_REV7, Q1370, Q1373, T_DISPLAY_S3_DEVKIT,
+    BITAXE_STARMINER, BITFORGE_NANO, NERDAXE_GAIA, NERDAXE_GAMMA, NERDNOS, NERDOCTAXE_GAMMA,
+    NERDQAXE_PLUSPLUS, NERDQAXE_PLUSPLUS_REV7, Q1370, Q1373, T_DISPLAY_S3_DEVKIT,
 };
 
 /// I²C addresses the probe asks for.
@@ -172,6 +172,9 @@ pub fn from_stock_choice(boardversion: Option<&str>) -> Option<&'static Profile>
     match boardversion?.trim() {
         "650" => Some(&BITAXE_GAMMA_DUO),
         "801" => Some(&BITAXE_GAMMA_TURBO),
+        // The StarMiner's ESP-Miner fork (not a number: `from_stock`
+        // never reads it as a Gamma).
+        "601a" | "601A" => Some(&BITAXE_STARMINER),
         "1201" => Some(&BITAXE_NAJA_DUO),
         "1300" => Some(&BITAXE_GAMMA_HEX),
         "800" => Some(&BITFORGE_NANO),
@@ -212,6 +215,15 @@ pub fn from_bus(bitaxe_bus: &[u8], nerd_bus: &[u8], vin_v: Option<f32>) -> Detec
         );
     }
     if has(bitaxe_bus, addr::TPS546) && has(bitaxe_bus, addr::EMC2101) {
+        // The StarMiner carries the Gamma's parts on a 12 V supply. Its
+        // profile has never run: offered on 12 V. A Gamma on 5 V, or
+        // without a reading, is taken as before.
+        if vin_v.is_some_and(|v| crate::choice::vin_fits(12, v)) {
+            return Detection::Choose(
+                &[&BITAXE_STARMINER],
+                "TPS546 and EMC2101 on the Bitaxe bus, 12 V at the regulator",
+            );
+        }
         return Detection::Board(&BITAXE_GAMMA, "TPS546 and EMC2101 on the Bitaxe bus");
     }
     // The Gamma Turbo: a TPS546 with an EMC2103 on the original pins.
@@ -356,6 +368,7 @@ pub fn detect(
             core::slice::from_ref(match p.name {
                 "bitaxe-gamma-duo" => &&BITAXE_GAMMA_DUO,
                 "bitaxe-gamma-turbo" => &&BITAXE_GAMMA_TURBO,
+                "bitaxe-starminer" => &&BITAXE_STARMINER,
                 "bitaxe-naja-duo" => &&BITAXE_NAJA_DUO,
                 "bitaxe-gamma-hex" => &&BITAXE_GAMMA_HEX,
                 _ => &&BITFORGE_NANO,
@@ -676,6 +689,36 @@ mod tests {
         assert!(matches!(d, Detection::Choose([p], _) if p.name == "bitaxe-gamma-duo"));
         let d = detect(NONE, &[addr::TPS546, addr::EMC2103], &[], None);
         assert!(matches!(d, Detection::Choose([p], _) if p.name == "bitaxe-gamma-turbo"));
+        // The StarMiner: by its fork's board version, or by the Gamma's
+        // parts on 12 V; a Gamma on 5 V or without a reading stays taken.
+        let gamma_bus = [addr::TPS546, addr::EMC2101];
+        for (stock, vin) in [
+            ((Some("GammaV2"), Some("BM1370"), Some("601a")), Some(12.1)),
+            ((Some("GammaV2"), Some("BM1370"), Some("601a")), None),
+            ((Some("GammaV2"), Some("BM1370"), Some("601a")), Some(5.1)),
+            (NONE, Some(12.1)),
+        ] {
+            let d = detect(stock, &gamma_bus, &[], vin);
+            assert!(
+                matches!(d, Detection::Choose([p], _) if p.name == "bitaxe-starminer"),
+                "{stock:?} {vin:?}"
+            );
+        }
+        assert!(!TESTED.contains(&"bitaxe-starminer"));
+        for vin in [Some(5.1), None] {
+            let d = detect(NONE, &gamma_bus, &[], vin);
+            assert!(
+                matches!(d, Detection::Board(p, _) if p.name == "bitaxe-gamma"),
+                "{vin:?}"
+            );
+        }
+        let d = detect(
+            (Some("Gamma"), Some("BM1370"), Some("601")),
+            &gamma_bus,
+            &[],
+            Some(5.1),
+        );
+        assert!(matches!(d, Detection::Board(p, _) if p.name == "bitaxe-gamma"));
         let d = detect(NONE, &[], &[addr::TPS546, addr::EMC2103], None);
         assert!(
             matches!(d, Detection::Choose([a, b], _) if a.name == "bitaxe-naja-duo" && b.name == "bitaxe-gamma-hex")
