@@ -696,6 +696,8 @@ mod tests {
             ((Some("GammaV2"), Some("BM1370"), Some("601a")), Some(12.1)),
             ((Some("GammaV2"), Some("BM1370"), Some("601a")), None),
             ((Some("GammaV2"), Some("BM1370"), Some("601a")), Some(5.1)),
+            // Its factory NVS (config-601a.cvs) stores devicemodel "gamma".
+            ((Some("gamma"), Some("BM1370"), Some("601a")), Some(12.1)),
             (NONE, Some(12.1)),
         ] {
             let d = detect(stock, &gamma_bus, &[], vin);

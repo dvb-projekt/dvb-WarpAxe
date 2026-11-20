@@ -3297,6 +3297,16 @@ fn gate(
                 reason_text(r)
             );
             crate::events::record("board", warpaxe_diag::events::detail::refused(p.name, r));
+            // A board the detection took and saved on a first start has no
+            // `boardok` entry yet: without one, the next boot would read its
+            // boardModel as an earlier version's and run it unchecked (a
+            // StarMiner carrying ESP-Miner's Gamma keys, refused for its
+            // 12 V). Marked pending, it is checked again.
+            if config::verified_board().is_none() {
+                if let Err(e) = config::set_verified_board(config::BOARD_PENDING) {
+                    log::warn!("board: marking the refused board pending failed: {e}");
+                }
+            }
             // On the main task, before the restart the web UI will ask
             // for; without a board thread nothing else flushes.
             crate::events::flush();
