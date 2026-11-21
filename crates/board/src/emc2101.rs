@@ -324,6 +324,29 @@ impl<I: I2c> Emc2101<I> {
         }
     }
 
+    /// For a CTF2301B, its registers 0x00-0x4F and 0xFD-0xFF as they read
+    /// now, for the log (no datasheet: what the part answers is the only
+    /// record of what it is). `None` for an EMC2101. Reading may clear
+    /// latched status bits, nothing else.
+    pub fn ctf_dump(&mut self) -> Option<Result<[u8; 0x53], Error<I::Error>>> {
+        let State::Ctf { bus, .. } = &mut self.state else {
+            return None;
+        };
+        let mut out = [0u8; 0x53];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let reg = if i < 0x50 {
+                i as u8
+            } else {
+                0xFD + (i - 0x50) as u8
+            };
+            match Self::ctf_read(bus, reg) {
+                Ok(v) => *slot = v,
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        Some(Ok(out))
+    }
+
     /// For a CTF2301B, how its die reading changed when bit 2 was set at
     /// init (about 64 when bit 2 is the range select).
     pub fn ctf_bit2_jump(&self) -> Option<i16> {
