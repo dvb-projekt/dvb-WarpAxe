@@ -62,6 +62,16 @@ const CTF_REG_21_VALUE: u8 = 0x02;
 /// fork does.
 const CTF_REG_BETA: u8 = 0x30;
 const CTF_REG_NC: u8 = 0x34;
+/// Configuration bit 2 on the CTF2301B: the extended range (offset
+/// binary, +64 °C), as on the LM90 family it follows.
+const CTF_CONFIG_EXTENDED: u8 = 0x04;
+/// The extended range's offset, °C.
+const CTF_EXTENDED_OFFSET_C: f32 = 64.0;
+/// A CTF2301B reading below this is taken for a wrong scale, not a
+/// cold chip: a powered BM1370 never reads that low, and a scale off by
+/// the 64 °C would put a warm chip here (fault, so the watch stops the
+/// chips rather than believe a low value).
+const CTF_IMPLAUSIBLE_BELOW_C: f32 = 5.0;
 /// Registers both parts share in compatibility mode.
 const REG_INTERNAL_TEMP: u8 = 0x00;
 const REG_EXT_TEMP_MSB: u8 = 0x01;
@@ -130,7 +140,12 @@ enum State<I: I2c> {
     /// The crate's driver, after a successful init.
     Ready(EMC2101<I>),
     /// A CTF2301B, after a successful init: driven register by register.
-    Ctf(I),
+    /// `extended`: its Configuration bit 2 is set, which on this part
+    /// (unlike the EMC2101, where it selects the tach input) is the
+    /// extended temperature range: readings in offset binary, 64 °C on
+    /// top (Larry's StarMiner read 104–106 °C a third of a second after
+    /// the core came on, the regulator at 29 °C, 2026-11-21).
+    Ctf { bus: I, extended: bool },
     /// An init failed (or ran once already); the bus is gone with it.
     Failed,
 }
@@ -236,13 +251,28 @@ impl<I: I2c> Emc2101<I> {
         if let Some(b) = self.cfg.beta {
             bus.write(ADDR, &[CTF_REG_BETA, b]).map_err(Error::Bus)?;
         }
-        self.state = State::Ctf(bus);
+        let mut now = [0u8];
+        bus.write_read(ADDR, &[REG_CONFIG], &mut now)
+            .map_err(Error::Bus)?;
+        self.state = State::Ctf {
+            bus,
+            extended: now[0] & CTF_CONFIG_EXTENDED != 0,
+        };
         Ok(())
     }
 
     /// Whether the part found at init is a CTF2301B.
     pub fn is_ctf2301b(&self) -> bool {
-        matches!(self.state, State::Ctf(_))
+        matches!(self.state, State::Ctf { .. })
+    }
+
+    /// For a CTF2301B, whether it reads in the extended range (64 °C
+    /// offset taken off); `None` for an EMC2101.
+    pub fn ctf_extended(&self) -> Option<bool> {
+        match self.state {
+            State::Ctf { extended, .. } => Some(extended),
+            _ => None,
+        }
     }
 
     fn dev(&mut self) -> Result<&mut EMC2101<I>, Error<I::Error>> {
@@ -261,7 +291,7 @@ impl<I: I2c> Emc2101<I> {
     /// Fan duty, 0–100 %, onto the 64 fan steps.
     pub fn set_fan_percent(&mut self, percent: u8) -> Result<(), Error<I::Error>> {
         let step = (u16::from(percent.min(100)) * FAN_STEPS / 100) as u8;
-        if let State::Ctf(bus) = &mut self.state {
+        if let State::Ctf { bus, .. } = &mut self.state {
             return bus
                 .write(ADDR, &[REG_FAN_SETTING, step])
                 .map_err(Error::Bus);
@@ -273,7 +303,7 @@ impl<I: I2c> Emc2101<I> {
 
     /// Fan speed from the tach input; 0 when the fan does not turn.
     pub fn fan_rpm(&mut self) -> Result<u16, Error<I::Error>> {
-        if let State::Ctf(bus) = &mut self.state {
+        if let State::Ctf { bus, .. } = &mut self.state {
             // LSB first: it latches the MSB (as on the EMC2101).
             let lsb = Self::ctf_read(bus, REG_TACH_LSB)?;
             let msb = Self::ctf_read(bus, REG_TACH_MSB)?;
@@ -290,12 +320,22 @@ impl<I: I2c> Emc2101<I> {
     /// The diode temperature, °C, with the board offset applied. An open
     /// or shorted diode is a fault, not a value.
     pub fn external_temp_c(&mut self) -> Result<f32, Error<I::Error>> {
-        let c = if let State::Ctf(bus) = &mut self.state {
-            // MSB first: it latches the LSB. 11 bits, eighths of a degree.
+        let c = if let State::Ctf { bus, extended } = &mut self.state {
+            // MSB first: it latches the LSB. 11 bits, eighths of a degree:
+            // two's complement in the standard range, offset binary
+            // (+64 °C) in the extended one.
             let msb = Self::ctf_read(bus, REG_EXT_TEMP_MSB)?;
             let lsb = Self::ctf_read(bus, REG_EXT_TEMP_LSB)?;
-            let raw = i16::from_be_bytes([msb, lsb]) >> 5;
-            f32::from(raw) / 8.0
+            let c = if *extended {
+                let raw = u16::from_be_bytes([msb, lsb]) >> 5;
+                f32::from(raw) / 8.0 - CTF_EXTENDED_OFFSET_C
+            } else {
+                f32::from(i16::from_be_bytes([msb, lsb]) >> 5) / 8.0
+            };
+            if c < CTF_IMPLAUSIBLE_BELOW_C {
+                return Err(Error::SensorFault);
+            }
+            c
         } else {
             self.dev()?.temp_external_precise().map_err(map)?
         };
@@ -307,8 +347,13 @@ impl<I: I2c> Emc2101<I> {
 
     /// The controller's own die temperature, °C.
     pub fn internal_temp_c(&mut self) -> Result<i8, Error<I::Error>> {
-        if let State::Ctf(bus) = &mut self.state {
-            return Ok(Self::ctf_read(bus, REG_INTERNAL_TEMP)? as i8);
+        if let State::Ctf { bus, extended } = &mut self.state {
+            let raw = Self::ctf_read(bus, REG_INTERNAL_TEMP)?;
+            return Ok(if *extended {
+                (i16::from(raw) - 64) as i8
+            } else {
+                raw as i8
+            });
         }
         self.dev()?.temp_internal().map_err(map)
     }
@@ -395,20 +440,27 @@ mod tests {
             put(0x21, 0x02),
             put(0x34, 0x08),
             put(0x30, 0x00),
+            get(0x03, 0x04), // bit 2 set: the extended range
             put(0x4C, 63),
             get(0x46, 0xD0),
             get(0x47, 0x07), // 2000 counts
-            get(0x01, 0x3A),
-            get(0x10, 0x20), // 58.125 °C
+            // 41.5 °C in offset binary: (41.5 + 64) · 8 = 844 → 0x69, 0x80
+            get(0x01, 0x69),
+            get(0x10, 0x80),
+            // 2 °C after the offset: implausible for a powered chip
+            get(0x01, 0x42),
+            get(0x10, 0x00),
             get(0x46, 0xFF),
             get(0x47, 0xFF), // stalled
         ];
         let mut s = Emc2101::new(Bus::new(script), Config::BM1370_DIODE);
         s.init().unwrap();
         assert!(s.is_ctf2301b());
+        assert_eq!(s.ctf_extended(), Some(true));
         s.set_fan_percent(100).unwrap();
         assert_eq!(s.fan_rpm().unwrap(), 2700);
-        assert!((s.external_temp_c().unwrap() - 58.125).abs() < 1e-6);
+        assert!((s.external_temp_c().unwrap() - 41.5).abs() < 1e-6);
+        assert_eq!(s.external_temp_c(), Err(Error::SensorFault));
         assert_eq!(s.fan_rpm().unwrap(), 0);
     }
 

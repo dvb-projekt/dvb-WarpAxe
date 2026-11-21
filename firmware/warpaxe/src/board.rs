@@ -2017,10 +2017,10 @@ fn emc2101_thermal(profile: &'static Profile, bus: &SharedI2c) -> Option<Thermal
         match t.init().and_then(|()| t.set_fan_percent(100)) {
             Ok(()) => log::info!(
                 "board: {} up, fan 100 %",
-                if t.is_ctf2301b() {
-                    "CTF2301B (EMC2101-compatible)"
-                } else {
-                    "EMC2101"
+                match t.ctf_extended() {
+                    Some(true) => "CTF2301B (EMC2101-compatible, extended range: 64 °C taken off)",
+                    Some(false) => "CTF2301B (EMC2101-compatible)",
+                    None => "EMC2101",
                 }
             ),
             Err(e) => {
