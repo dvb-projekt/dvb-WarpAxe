@@ -2041,6 +2041,25 @@ fn emc2101_thermal(profile: &'static Profile, bus: &SharedI2c) -> Option<Thermal
             }
         }
     }
+    // A CTF2301B has no datasheet to hand: its registers go to the log
+    // once, the core on, so a diagnostics file shows what it answers.
+    if let Some(Some(dump)) = thermal.as_mut().map(|t| t.ctf_dump()) {
+        match dump {
+            Ok(regs) => {
+                for (row, chunk) in regs[..0x50].chunks(16).enumerate() {
+                    let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
+                    log::info!("board: ctf2301b {:02x}: {}", row * 16, hex.join(" "));
+                }
+                log::info!(
+                    "board: ctf2301b fd-ff: {:02x} {:02x} {:02x}",
+                    regs[0x50],
+                    regs[0x51],
+                    regs[0x52]
+                );
+            }
+            Err(e) => log::warn!("board: ctf2301b register dump failed: {e:?}"),
+        }
+    }
     thermal
         .filter(|_| state().has_thermal)
         .map(Thermal::Emc2101)
