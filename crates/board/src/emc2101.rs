@@ -72,6 +72,17 @@ const CTF_EXTENDED_OFFSET_C: f32 = 64.0;
 /// the 64 °C would put a warm chip here (fault, so the watch stops the
 /// chips rather than believe a low value).
 const CTF_IMPLAUSIBLE_BELOW_C: f32 = 5.0;
+/// The window the CTF2301B's own die temperature must fall in at init
+/// for a scale to be believed: the board has just powered up, so the
+/// part sits near the room's temperature. Its internal reading uses the
+/// same format as the external one, so this settles the range for both:
+/// believed in the extended range, else in the standard one, else not at
+/// all. The two windows do not overlap (raw 69–127 against 5–63), so no
+/// raw value fits both. With neither, the fan is still driven but no
+/// temperature is given (a fault, as a dead diode's): the board never
+/// runs on a chip reading of unknown scale, where 64 °C too low would
+/// put the 75 °C stop at about 139 °C.
+const CTF_SCALE_CHECK_C: core::ops::RangeInclusive<i16> = 5..=63;
 /// Registers both parts share in compatibility mode.
 const REG_INTERNAL_TEMP: u8 = 0x00;
 const REG_EXT_TEMP_MSB: u8 = 0x01;
@@ -145,7 +156,11 @@ enum State<I: I2c> {
     /// extended temperature range: readings in offset binary, 64 °C on
     /// top (Larry's StarMiner read 104–106 °C a third of a second after
     /// the core came on, the regulator at 29 °C, 2026-11-21).
-    Ctf { bus: I, extended: bool },
+    Ctf {
+        bus: I,
+        /// `None`: the scale could not be settled at init; no readings.
+        extended: Option<bool>,
+    },
     /// An init failed (or ran once already); the bus is gone with it.
     Failed,
 }
@@ -155,6 +170,9 @@ enum State<I: I2c> {
 pub struct Emc2101<I: I2c> {
     state: State<I>,
     cfg: Config,
+    /// The CTF2301B's die temperature register as read at init (raw),
+    /// for the log.
+    ctf_die_raw: Option<u8>,
 }
 
 fn map<E>(e: emc2101::Error<E>) -> Error<E> {
@@ -171,6 +189,7 @@ impl<I: I2c> Emc2101<I> {
         Emc2101 {
             state: State::Bus(bus),
             cfg,
+            ctf_die_raw: None,
         }
     }
 
@@ -254,10 +273,22 @@ impl<I: I2c> Emc2101<I> {
         let mut now = [0u8];
         bus.write_read(ADDR, &[REG_CONFIG], &mut now)
             .map_err(Error::Bus)?;
-        self.state = State::Ctf {
-            bus,
-            extended: now[0] & CTF_CONFIG_EXTENDED != 0,
+        let mut die = [0u8];
+        bus.write_read(ADDR, &[REG_INTERNAL_TEMP], &mut die)
+            .map_err(Error::Bus)?;
+        self.ctf_die_raw = Some(die[0]);
+        let as_extended = i16::from(die[0]) - 64;
+        let as_standard = i16::from(die[0] as i8);
+        // The die reading decides; bit 2 as read back is only logged with it.
+        let _ = now[0] & CTF_CONFIG_EXTENDED != 0;
+        let extended = if CTF_SCALE_CHECK_C.contains(&as_extended) {
+            Some(true)
+        } else if CTF_SCALE_CHECK_C.contains(&as_standard) {
+            Some(false)
+        } else {
+            None
         };
+        self.state = State::Ctf { bus, extended };
         Ok(())
     }
 
@@ -266,9 +297,15 @@ impl<I: I2c> Emc2101<I> {
         matches!(self.state, State::Ctf { .. })
     }
 
+    /// For a CTF2301B, its die temperature register as read at init.
+    pub fn ctf_die_raw(&self) -> Option<u8> {
+        self.ctf_die_raw
+    }
+
     /// For a CTF2301B, whether it reads in the extended range (64 °C
     /// offset taken off); `None` for an EMC2101.
-    pub fn ctf_extended(&self) -> Option<bool> {
+    /// `Some(None)`: a CTF2301B whose scale could not be settled.
+    pub fn ctf_extended(&self) -> Option<Option<bool>> {
         match self.state {
             State::Ctf { extended, .. } => Some(extended),
             _ => None,
@@ -326,11 +363,13 @@ impl<I: I2c> Emc2101<I> {
             // (+64 °C) in the extended one.
             let msb = Self::ctf_read(bus, REG_EXT_TEMP_MSB)?;
             let lsb = Self::ctf_read(bus, REG_EXT_TEMP_LSB)?;
-            let c = if *extended {
-                let raw = u16::from_be_bytes([msb, lsb]) >> 5;
-                f32::from(raw) / 8.0 - CTF_EXTENDED_OFFSET_C
-            } else {
-                f32::from(i16::from_be_bytes([msb, lsb]) >> 5) / 8.0
+            let c = match *extended {
+                Some(true) => {
+                    let raw = u16::from_be_bytes([msb, lsb]) >> 5;
+                    f32::from(raw) / 8.0 - CTF_EXTENDED_OFFSET_C
+                }
+                Some(false) => f32::from(i16::from_be_bytes([msb, lsb]) >> 5) / 8.0,
+                None => return Err(Error::SensorFault),
             };
             if c < CTF_IMPLAUSIBLE_BELOW_C {
                 return Err(Error::SensorFault);
@@ -349,11 +388,11 @@ impl<I: I2c> Emc2101<I> {
     pub fn internal_temp_c(&mut self) -> Result<i8, Error<I::Error>> {
         if let State::Ctf { bus, extended } = &mut self.state {
             let raw = Self::ctf_read(bus, REG_INTERNAL_TEMP)?;
-            return Ok(if *extended {
-                (i16::from(raw) - 64) as i8
-            } else {
-                raw as i8
-            });
+            return match *extended {
+                Some(true) => Ok((i16::from(raw) - 64) as i8),
+                Some(false) => Ok(raw as i8),
+                None => Err(Error::SensorFault),
+            };
         }
         self.dev()?.temp_internal().map_err(map)
     }
@@ -440,7 +479,8 @@ mod tests {
             put(0x21, 0x02),
             put(0x34, 0x08),
             put(0x30, 0x00),
-            get(0x03, 0x04), // bit 2 set: the extended range
+            get(0x03, 0x04), // bit 2 set
+            get(0x00, 0x5F), // die 95 raw: 31 °C extended, 95 standard
             put(0x4C, 63),
             get(0x46, 0xD0),
             get(0x47, 0x07), // 2000 counts
@@ -456,12 +496,58 @@ mod tests {
         let mut s = Emc2101::new(Bus::new(script), Config::BM1370_DIODE);
         s.init().unwrap();
         assert!(s.is_ctf2301b());
-        assert_eq!(s.ctf_extended(), Some(true));
+        assert_eq!(s.ctf_extended(), Some(Some(true)));
         s.set_fan_percent(100).unwrap();
         assert_eq!(s.fan_rpm().unwrap(), 2700);
         assert!((s.external_temp_c().unwrap() - 41.5).abs() < 1e-6);
         assert_eq!(s.external_temp_c(), Err(Error::SensorFault));
         assert_eq!(s.fan_rpm().unwrap(), 0);
+    }
+
+    fn ctf_init_with_die(die: u8) -> Vec<Tx> {
+        vec![
+            get(0xFE, 0x41),
+            get(0xFF, 0x59),
+            put(0x03, 0x04),
+            put(0x4A, 0x23),
+            get(0x03, 0x04),
+            put(0x03, 0x06),
+            put(0x19, 0x7F),
+            put(0x03, 0x04),
+            put(0x21, 0x02),
+            put(0x34, 0x08),
+            put(0x30, 0x00),
+            get(0x03, 0x04),
+            get(0x00, die),
+        ]
+    }
+
+    /// The die reading settles the scale: 0x1F (31) only makes sense in
+    /// the standard range, 0x5F (95) only in the extended one.
+    #[test]
+    fn the_ctf2301b_scale_is_settled_by_its_own_die_reading() {
+        let mut std = vec![];
+        std.extend(ctf_init_with_die(0x1F));
+        std.extend([get(0x01, 0x30), get(0x10, 0x00)]); // 48 °C standard
+        let mut s = Emc2101::new(Bus::new(std), Config::BM1370_DIODE);
+        s.init().unwrap();
+        assert_eq!(s.ctf_extended(), Some(Some(false)));
+        assert!((s.external_temp_c().unwrap() - 48.0).abs() < 1e-6);
+
+        let mut s = Emc2101::new(Bus::new(ctf_init_with_die(0x5F)), Config::BM1370_DIODE);
+        s.init().unwrap();
+        assert_eq!(s.ctf_extended(), Some(Some(true)));
+        assert_eq!(s.ctf_die_raw(), Some(0x5F));
+
+        // 0x44 (68): 4 °C extended, 68 standard, in neither window. The
+        // fan is still driven, but no temperature is given.
+        let mut script = ctf_init_with_die(0x44);
+        script.push(put(0x4C, 63));
+        let mut s = Emc2101::new(Bus::new(script), Config::BM1370_DIODE);
+        s.init().unwrap();
+        assert_eq!(s.ctf_extended(), Some(None));
+        s.set_fan_percent(100).unwrap();
+        assert_eq!(s.external_temp_c(), Err(Error::SensorFault));
     }
 
     /// Neither an EMC2101 nor a CTF2301B: nothing written.

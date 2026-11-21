@@ -2016,12 +2016,16 @@ fn emc2101_thermal(profile: &'static Profile, bus: &SharedI2c) -> Option<Thermal
     if let Some(t) = thermal.as_mut() {
         match t.init().and_then(|()| t.set_fan_percent(100)) {
             Ok(()) => log::info!(
-                "board: {} up, fan 100 %",
+                "board: {} up, fan 100 % (die register {:?})",
                 match t.ctf_extended() {
-                    Some(true) => "CTF2301B (EMC2101-compatible, extended range: 64 °C taken off)",
-                    Some(false) => "CTF2301B (EMC2101-compatible)",
+                    Some(Some(true)) =>
+                        "CTF2301B (EMC2101-compatible, extended range: 64 °C taken off)",
+                    Some(Some(false)) => "CTF2301B (EMC2101-compatible, standard range)",
+                    Some(None) =>
+                        "CTF2301B (EMC2101-compatible, range unknown: no chip temperature)",
                     None => "EMC2101",
-                }
+                },
+                t.ctf_die_raw()
             ),
             Err(e) => {
                 log::error!("board: EMC2101 init failed: {e:?}");
