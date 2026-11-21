@@ -2012,20 +2012,25 @@ fn start_nerd(profile: &'static Profile, bus: SharedI2c) {
 /// The EMC2101 on the chip diode, fan at full speed until the first
 /// reading; `None` when the profile has none or it does not answer.
 fn emc2101_thermal(profile: &'static Profile, bus: &SharedI2c) -> Option<Thermal> {
-    let mut thermal = profile.emc2101().map(|c| Emc2101::new(bus.clone(), c));
+    // The wait is for a CTF2301B's range test at init (an EMC2101 never
+    // waits).
+    let mut thermal = profile.emc2101().map(|c| {
+        Emc2101::new(bus.clone(), c)
+            .with_delay(|ms| std::thread::sleep(Duration::from_millis(ms.into())))
+    });
     if let Some(t) = thermal.as_mut() {
         match t.init().and_then(|()| t.set_fan_percent(100)) {
             Ok(()) => log::info!(
-                "board: {} up, fan 100 % (die register {:?})",
+                "board: {} up, fan 100 % (die register {:?}, bit 2 moves it by {:?})",
                 match t.ctf_extended() {
-                    Some(Some(true)) =>
-                        "CTF2301B (EMC2101-compatible, extended range: 64 °C taken off)",
+                    Some(Some(true)) => "CTF2301B (EMC2101-compatible, extended range)",
                     Some(Some(false)) => "CTF2301B (EMC2101-compatible, standard range)",
                     Some(None) =>
-                        "CTF2301B (EMC2101-compatible, range unknown: no chip temperature)",
+                        "CTF2301B (EMC2101-compatible, bit 2 unclear: no chip temperature)",
                     None => "EMC2101",
                 },
-                t.ctf_die_raw()
+                t.ctf_die_raw(),
+                t.ctf_bit2_jump()
             ),
             Err(e) => {
                 log::error!("board: EMC2101 init failed: {e:?}");
