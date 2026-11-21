@@ -150,15 +150,6 @@ pub fn from_stock_unsupported(
     asicmodel: Option<&str>,
     boardversion: Option<&str>,
 ) -> Option<&'static str> {
-    // Board versions no board WarpAxe runs stores, named whatever the
-    // model says: the StarMiner's fork stores "gamma" with "601a".
-    let version = boardversion.unwrap_or("").trim();
-    if let Some(&(_, name)) = UNSUPPORTED_VERSION
-        .iter()
-        .find(|(v, _)| version.eq_ignore_ascii_case(v))
-    {
-        return Some(name);
-    }
     let model = devicemodel.unwrap_or("").trim();
     if let Some(&(_, name, _)) = UNSUPPORTED_STOCK
         .iter()
@@ -193,16 +184,6 @@ pub fn from_stock_unsupported(
     .find(|(chip, _)| asic.eq_ignore_ascii_case(chip))
     .map(|&(_, name)| name)
 }
-
-/// Board versions that name a board WarpAxe cannot run yet whatever
-/// device model sits next to them. The StarMiner
-/// (github.com/awxhw/StarMiner, `config-601a.cvs`): a Gamma fed with
-/// 12 V that stores device model "gamma" and board version "601a"; on
-/// the bus it looks like a Gamma, and the Gamma profile sets the
-/// regulator up for 5 V, which then shuts off at 12 V. Kept off until a
-/// StarMiner profile is in (feat/starminer). The same list as the web
-/// installer's `UNSUPPORTED_VERSION`.
-const UNSUPPORTED_VERSION: &[(&str, &str)] = &[("601a", "StarMiner (Bitaxe Gamma for 12 V)")];
 
 /// Board versions the stock firmware stores for boards WarpAxe carries
 /// a profile for but has never run: offered, not taken.
@@ -583,28 +564,16 @@ mod tests {
         assert_eq!(from_stock_unsupported(Some(""), Some(""), Some("")), None);
     }
 
+    /// On this branch the StarMiner has a profile: its board version is
+    /// offered (`from_stock_choice`), not refused.
     #[test]
-    fn a_starminer_is_named_by_its_model_or_its_board_version() {
-        // As its factory settings store it (config-601a.cvs).
+    fn a_starminer_is_not_refused_here() {
         assert_eq!(
             from_stock_unsupported(Some("gamma"), Some("BM1370"), Some("601a")),
-            Some("StarMiner (Bitaxe Gamma for 12 V)")
-        );
-        assert_eq!(
-            from_stock_unsupported(Some("GammaV2"), Some("BM1370"), Some("601A")),
-            Some("StarMiner (Bitaxe Gamma for 12 V)")
-        );
-        assert_eq!(
-            from_stock_unsupported(None, Some("BM1370"), Some("601a")),
-            Some("StarMiner (Bitaxe Gamma for 12 V)")
-        );
-        // A Gamma's own numbers stay a Gamma.
-        assert_eq!(
-            from_stock_unsupported(Some("Gamma"), Some("BM1370"), Some("601")),
             None
         );
         assert_eq!(
-            from_stock_unsupported(None, Some("BM1370"), Some("601")),
+            from_stock_unsupported(None, Some("BM1370"), Some("601a")),
             None
         );
     }

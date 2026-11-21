@@ -717,6 +717,9 @@ pub const BITAXE_STARMINER: Profile = Profile {
     model: "StarMiner (Gamma 601a, 12 V)",
     vr: Vr::Tps546(tps546::Config::STARMINER_12V),
     nominal_voltage_v: 12,
+    // Its OLED is mounted the other way round: upside down with the
+    // Gamma's orientation (Larry's StarMiner, 2026-11-21).
+    display_flip: true,
     ..BITAXE_GAMMA
 };
 
@@ -1871,11 +1874,12 @@ mod tests {
         assert_eq!(c.frequency_options, p.frequency_options);
         assert_eq!(c.abs_max_core_mv, 970);
         // Every Nerd carrier draws rotated 180° as its base; the Bitaxe
-        // and the bare devkit do not.
+        // and the bare devkit do not, except the Gamma Hex and the
+        // StarMiner (its OLED mounted the other way round).
         for q in ALL {
             let nerd = q.i2c == Some(NERD_I2C) && !q.name.starts_with("bitaxe-");
-            let hex = q.name == BITAXE_GAMMA_HEX.name;
-            assert_eq!(q.display_flip, nerd || hex, "{}", q.name);
+            let flipped = q.name == BITAXE_GAMMA_HEX.name || q.name == BITAXE_STARMINER.name;
+            assert_eq!(q.display_flip, nerd || flipped, "{}", q.name);
         }
     }
 
