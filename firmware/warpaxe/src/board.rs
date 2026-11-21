@@ -1434,6 +1434,12 @@ enum Thermal {
 }
 
 impl Thermal {
+    /// Whether the sensor reads a chip's unpowered diode as a value
+    /// rather than a fault: the CTF2301B in the EMC2101's place.
+    fn dark_diode_reads_a_value(&self) -> bool {
+        matches!(self, Thermal::Emc2101(t) if t.is_ctf2301b())
+    }
+
     fn chip_temp_c(&mut self) -> Result<f32, String> {
         match self {
             Thermal::Ntc { temp, .. } => {
@@ -2433,7 +2439,15 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
                             .ok_or_else(|| "implausible reading".to_string())
                     })
                 };
-                let first = checked(t.chip_temp_c());
+                // A CTF2301B reads its unpowered diode as a temperature
+                // (101 °C on a StarMiner at boot, 2026-11-21) where an
+                // EMC2101 gives the fault code: with the rail off its
+                // reading counts as none, as an EMC2101's would.
+                let first = if !rail_on && t.dark_diode_reads_a_value() {
+                    Err("the chip's diode is unpowered (rail off)".to_string())
+                } else {
+                    checked(t.chip_temp_c())
+                };
                 // A second chip with its own diode: fan and stop line
                 // act on the hotter of the two, and a diode that read
                 // before and fails now makes the temperature unknown,
