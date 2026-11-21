@@ -247,6 +247,55 @@ fn update(f: impl FnOnce(&mut BoardState)) {
     f(g.get_or_insert_with(BoardState::default));
 }
 
+/// The I²C addresses of the TMP451 temperature multiplexers the
+/// NerdOctaxe carries from rev 3.4 (NerdOS `nerdoctaxegamma.h`: chips
+/// 0–3 at 0x4C, chips 4–7 at 0x4E). Their select lines are GPIO2/12,
+/// the Ethernet HAT's SCLK and MOSI.
+const TMP451_MUX_ADDRS: [u8; 2] = [0x4C, 0x4E];
+
+/// The pins to look for the W5500 Ethernet HAT on, once the board is
+/// known: the profile's, unless the board shares them with something
+/// else. On the QAxe pins that is the NerdOctaxe's TMP451 multiplexer
+/// (from rev 3.4): if either multiplexer answers on the board's bus the
+/// HAT is not probed at all, as NerdOS does (`Profile::ethernet_pins`).
+/// Read-only on the bus, nothing is driven. A board whose chips' I/O
+/// rails are off at this point (the LDO is low at boot) can only be
+/// told apart if the TMP451s hang on the always-on 3.3 V, which the
+/// rev 3.4 schematic has to confirm (docs/13).
+pub fn ethernet_pins() -> Option<warpaxe_board::EthPins> {
+    let profile = profile();
+    let pins = profile.ethernet?;
+    // A board chosen by hand that the bus fits but the chain has not
+    // confirmed yet: the pins are the chosen board's, not necessarily
+    // this board's (a NerdAxe Gamma taken for a Gaia). Ethernet waits for
+    // the next boot, which starts verified.
+    if choice_pending() {
+        log::info!(
+            "eth: not tried while the board choice {} is unverified; from the next boot on",
+            profile.name
+        );
+        return None;
+    }
+    let mut mux = false;
+    if pins == warpaxe_board::profile::NERDHAT_QAXE {
+        if let Some(mut bus) = i2c() {
+            for a in TMP451_MUX_ADDRS {
+                let mut id = [0u8; 1];
+                // The manufacturer ID register (0xFE, reads 0x55 on a
+                // TMP451); any answer at the address counts, as in NerdOS.
+                if bus.write_read(a, &[0xFE], &mut id).is_ok() {
+                    log::warn!(
+                        "board: a TMP451 temperature multiplexer answers at {a:#04x} (id {:#04x}): its select lines are the Ethernet HAT's SCLK/MOSI, so no Ethernet on this board",
+                        id[0]
+                    );
+                    mux = true;
+                }
+            }
+        }
+    }
+    profile.ethernet_pins(mux)
+}
+
 /// The board is a T-Display-S3 without chips (profile `t-display-s3`):
 /// the ESP32-S3 hashes by itself (`cpuminer`). Everything that treats a
 /// board differently without a chain keys on this, never on a feature.
@@ -1960,7 +2009,14 @@ fn emc2101_thermal(profile: &'static Profile, bus: &SharedI2c) -> Option<Thermal
     let mut thermal = profile.emc2101().map(|c| Emc2101::new(bus.clone(), c));
     if let Some(t) = thermal.as_mut() {
         match t.init().and_then(|()| t.set_fan_percent(100)) {
-            Ok(()) => log::info!("board: EMC2101 up, fan 100 %"),
+            Ok(()) => log::info!(
+                "board: {} up, fan 100 %",
+                if t.is_ctf2301b() {
+                    "CTF2301B (EMC2101-compatible)"
+                } else {
+                    "EMC2101"
+                }
+            ),
             Err(e) => {
                 log::error!("board: EMC2101 init failed: {e:?}");
                 update(|s| {
@@ -3514,13 +3570,13 @@ fn first_start(i2c0: &mut I2C0) -> &'static Profile {
         Detection::Choose(c, why) => {
             // Nothing on either bus and no stock firmware keys: possibly a
             // bare T-Display-S3 (the NerdMiner devkit). What a NerdMiner
-            // left in flash decides: its config.json found means the board
-            // becomes the devkit, hashing on the CPU, with its wallet and
-            // the Wi-Fi library's station taken over (the Wi-Fi only with
-            // the wallet). Without it the owner chooses in the web
-            // UI, where t-display-s3 is on offer; a board with chips whose
-            // bus is dead must not quietly turn into a CPU miner. A board
-            // with a boardModel in NVS never gets here (init_bus).
+            // left in flash is taken over: its config.json's wallet and the
+            // Wi-Fi library's station (the Wi-Fi only with the wallet).
+            // The board itself is chosen by the owner in the web UI, where
+            // t-display-s3 is on offer: a board with chips whose bus is
+            // dead must not quietly turn into a CPU miner (an NMAxe on
+            // NMMiner did, 2026-11-21). A board with a boardModel in NVS
+            // never gets here (init_bus).
             let mut imported = imported;
             let mut c = c;
             let mut why = why;

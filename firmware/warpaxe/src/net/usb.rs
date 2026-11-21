@@ -137,13 +137,33 @@ pub fn start_netif() -> Result<(), EspError> {
         if netif.is_null() {
             return Err(EspError::from_infallible::<{ sys::ESP_ERR_NO_MEM }>());
         }
+        // The DHCP server offers no router: the host gets an address on
+        // the link and nothing else. ESP-IDF offers one by default
+        // (`dhcps_offer` 0xFF), and a Mac that ranked this link above its
+        // Wi-Fi then sent all its traffic into the miner and lost the
+        // internet (2026-11-20, Ethernet unplugged). DNS is off already.
+        // A failure here is logged, not fatal: the link works either way.
+        let mut offer: u8 = 0;
+        if let Err(e) = sys::esp!(sys::esp_netif_dhcps_option(
+            netif,
+            sys::esp_netif_dhcp_option_mode_t_ESP_NETIF_OP_SET,
+            sys::esp_netif_dhcp_option_id_t_ESP_NETIF_ROUTER_SOLICITATION_ADDRESS,
+            (&mut offer as *mut u8).cast(),
+            1,
+        )) {
+            log::warn!("usb: the DHCP server may offer a router: {e}");
+        }
         let drv = sys::esp_netif_driver_ifconfig_t {
             handle: netif as *mut c_void,
             transmit: Some(transmit),
             transmit_wrap: Some(transmit_wrap),
             driver_free_rx_buffer: Some(free_rx),
         };
-        sys::esp!(sys::esp_netif_set_driver_config(netif, &drv))?;
+        if let Err(e) = sys::esp!(sys::esp_netif_set_driver_config(netif, &drv)) {
+            // Not left behind half set up.
+            sys::esp_netif_destroy(netif);
+            return Err(e);
+        }
         NETIF = netif;
         sys::esp_netif_action_start(netif as *mut c_void, null_mut(), 0, null_mut());
         sys::esp_netif_action_connected(netif as *mut c_void, null_mut(), 0, null_mut());

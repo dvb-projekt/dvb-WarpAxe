@@ -360,6 +360,26 @@ pub fn system_info() -> serde_json::Value {
     v["stratumTLSKeyChanged"] = json!(tls_pending_main.as_ref().is_some_and(|p| p.changed));
     v["fallbackStratumTLSPending"] = json!(tls_pending_fb.as_ref().map(|p| p.key.clone()));
     v["fallbackStratumTLSKeyChanged"] = json!(tls_pending_fb.as_ref().is_some_and(|p| p.changed));
+    // The W5500 Ethernet HAT (docs/13), outside the big macro (its
+    // recursion limit): `ethStatus` is null on a board without the
+    // header, "Not fitted" when no chip answered at boot, "Failed" when
+    // the bus or the driver did not come up (the log says why), "No link"
+    // without a cable, "No address" while DHCP runs, "Connected!" with an
+    // address. `netInterface` is the default route: ethernet, wifi, usb
+    // or null.
+    let eth_status = if n.eth_failed {
+        Some("Failed")
+    } else {
+        n.eth_fitted.map(|f| if !f { "Not fitted" } else if n.eth_connected { "Connected!" } else if n.eth_link { "No address" } else { "No link" })
+    };
+    let eth = json!({
+        "ethStatus": eth_status,
+        "ethIP": n.eth_ip, "ethMAC": n.eth_mac, "ethSpeed": n.eth_speed_mbit, "ethFullDuplex": n.eth_full_duplex,
+        "netInterface": n.active(), "wifiIP": n.wifi_ip,
+    });
+    if let (Some(o), Some(e)) = (v.as_object_mut(), eth.as_object()) {
+        o.extend(e.clone());
+    }
     if board::devkit() {
         v["cpuMiner"] = json!(crate::cpuminer::info());
     }
@@ -825,6 +845,9 @@ pub fn v1_state() -> serde_json::Value {
                      "tx": net::usb::TX_FRAMES.load(Ordering::Relaxed),
                      "dropped": net::usb::TX_DROPPED.load(Ordering::Relaxed) },
             "wifi": { "connected": n.wifi_connected, "ip": n.wifi_ip, "rssi": n.wifi_rssi },
+            "eth": { "fitted": n.eth_fitted, "failed": n.eth_failed, "link": n.eth_link, "connected": n.eth_connected, "ip": n.eth_ip,
+                     "mac": n.eth_mac, "speed_mbit": n.eth_speed_mbit, "full_duplex": n.eth_full_duplex },
+            "active": n.active(),
         },
         "http_hits": diag::HTTP_HITS.load(Ordering::Relaxed),
         "config_patches": config::patches(),
@@ -843,6 +866,18 @@ fn read_body(
     req: &mut Request<&mut esp_idf_svc::http::server::EspHttpConnection<'_>>,
     max: usize,
 ) -> Result<Vec<u8>, EspIOError> {
+    // The whole body is held at once (an update image is 2.8 MB). A Vec
+    // that grows by doubling went 2 -> 4 MB at the copy, with both in
+    // PSRAM for a moment, and an allocation failure there aborted the
+    // firmware (OTA upload on .41, 2026-11-20). So: one allocation of the
+    // announced size, and every growth as try_reserve, so that no room
+    // ends this request with an error instead of a panic. `max` still
+    // bounds what is kept. The announced size is reserved only once the
+    // first bytes are in, so a header alone holds no memory.
+    let mut announced = req
+        .header("Content-Length")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|n| n.min(max.saturating_add(1)));
     let mut body = Vec::new();
     let mut buf = [0u8; 512];
     loop {
@@ -850,12 +885,24 @@ fn read_body(
         if n == 0 {
             break;
         }
+        if let Some(size) = announced.take() {
+            body.try_reserve_exact(size.max(n))
+                .map_err(|_| no_room(size))?;
+        }
+        body.try_reserve(n).map_err(|_| no_room(body.len() + n))?;
         body.extend_from_slice(&buf[..n]);
         if body.len() > max {
             break;
         }
     }
     Ok(body)
+}
+
+/// A request body that does not fit the free memory, as the read error
+/// the handlers already report.
+fn no_room(bytes: usize) -> EspIOError {
+    log::warn!("api: no room for a {bytes}-byte request body");
+    EspIOError(esp_idf_svc::sys::EspError::from_infallible::<{ esp_idf_svc::sys::ESP_ERR_NO_MEM }>())
 }
 
 /// `key=` from a request's query string: hex with `0x`, else decimal.

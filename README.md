@@ -105,6 +105,7 @@ move fast; corrections welcome.
 | Found by name on the network (mDNS `<hostname>.local`, `_http._tcp` with the `_axeos` subtype) | yes | yes | no (DHCP hostname only) | yes (from v0.1.28) |
 | Web UI over the USB cable | not found | not found | not found | **yes** (USB network adapter, `192.168.7.1`) |
 | ASICs off and on again without a restart | yes (pause / resume) | off only; on again needs a restart | no | yes |
+| Ethernet over the W5500 HAT (NerdHat) | no | yes, from v1.1.1 (NerdQAxe family, NerdOctaxe up to rev 3.3, NerdAxe Gaia, NerdQX; Wi-Fi is stopped while the cable is in) | no | yes on the NerdQAxe++, the NerdOctaxe up to rev 3.3 and the NerdAxe Gaia, in the one image for every board: the HAT is found at boot, the cable is preferred and Wi-Fi stays connected as the fallback; the setup hotspot opens only when neither has a connection ([`docs/13`](docs/13-Ethernet-over-the-W5500-HAT.md)); run on a NerdQAxe++ with the HAT and a cable (2026-11-21: link, DHCP, pool over the cable, back to Wi-Fi when the cable is pulled) |
 | Clock | no NTP; set from the pool's job time | NTP with fixed servers and a fixed time zone (Berlin), no status shown | NTP (`pool.ntp.org`, fixed) since v1.8, also set hourly from the pool's job time; no status shown | NTP server and time zone in the settings; the web UI shows whether and when the clock was synchronised and how far it is from the browser's |
 | Power supply's rating | no (a fixed maximum per board family) | no (a fixed maximum per board) | no (a fixed 60 W) | **set in the settings** (`psuWatts`), so a tuner can keep below it; the dashboard asks for it while it is unknown |
 | What the device display shows | fixed pages; settable are the panel type, rotation, inverted colours and screen-off time | fixed pages; settable are flip, inverted colours and screen-off | no display; two status LEDs (the share blink can be switched off) | **choosable**: which LCD pages the key steps through, their order and start page, the cockpit's large number, its three places and its footer line, which OLED slides rotate and for how long; a live view of the screen in the settings |
@@ -468,6 +469,17 @@ back at any time with `GET /api/v1/display/frame`.
   log.
 
 ### Board
+- Ethernet over the W5500 HAT ("NerdHat") on the NerdQAxe++, the
+  NerdOctaxe up to rev 3.3 and the NerdAxe Gaia (over its interposer),
+  on NerdOS v1.1.1's pins: the chip is looked for at boot (VERSIONR over
+  SPI) and reset over SPI, so the same image runs with and without the
+  HAT; with a cable the pool, updates and the price fetch leave over
+  Ethernet and Wi-Fi stays as the fallback, the setup hotspot opens only
+  when neither has a connection, and a pool session moves between the two
+  once, not on every flap of the cable. Not on a NerdOctaxe from rev 3.4
+  (its TMP451 multiplexer shares the HAT's pins; the firmware checks the
+  bus first). Built after NerdOS, not yet run on a HAT
+  ([`docs/13`](docs/13-Ethernet-over-the-W5500-HAT.md)).
 - Regulators: TPS546 (Bitaxe boards, NerdAxe Gamma and Gaia, NerdQAxe++
   Rev 7, BitForge Nano), TPS53647/TPS53667 (NerdQAxe++, NerdOctaxe,
   NerdQX); the core current and the regulator's warning line in the API
@@ -639,7 +651,13 @@ back at any time with `GET /api/v1/display/frame`.
   already taken gets `-2`) and as `_http._tcp` with AxeOS's `_axeos`
   subtype and TXT items (board, family, asic, asic_count, fw_version), so
   tools that discover Bitaxes that way find it; the router's DHCP sees
-  the same name.
+  the same name, over Wi-Fi and over the Ethernet HAT.
+- The network as it is: `ethStatus`, `ethIP`, `ethMAC`, `ethSpeed` and
+  `netInterface` (the default route: ethernet, wifi or usb) in
+  `/api/system/info`, `net.eth` and `net.active` in `/api/v1/state`; the
+  dashboard and the header show the cable with its speed while it carries
+  the default route, the Network tab lists every interface with its
+  address.
 - Tabs in the stock order: Dashboard, Swarm, Network, Pool, Settings,
   System; the starfield background of dvb-WarpPool. The browser tab names
   the miner ("NerdAxe Gaia · WarpAxe"), so several open tabs tell their
@@ -956,7 +974,12 @@ TinyChipHub's Zyber boards (8S, 8G, 8G+, 12G: one regulator for four
 voltage domains in series, no profile in WarpAxe). Since
 v0.1.47 the installer page recognises them from the settings their stock
 firmware keeps and stops before it writes anything, and the firmware
-names them on its first start and leaves their chips off.
+names them on its first start and leaves their chips off. Since v0.1.48
+the same goes for the StarMiner, a Gamma fed with 12 V: the Gamma
+profile sets its regulator up for 5 V, which then shuts off. A StarMiner
+profile is being tested. Boards whose firmware keeps none of AxeOS's
+settings (an NMAxe with NMMiner, for one) are not recognised by the
+installer: check the list above before you flash.
 
 ### Experimental: the T-Display-S3 without an ASIC
 
@@ -979,12 +1002,13 @@ published: a release lists the boards it was tested on in
 
 - Installed with the same image and the same web flasher as every other
   board. On the first start a board on which nothing answers on the I²C
-  bus and that still holds a NerdMiner's settings becomes the
-  T-Display-S3: Wi-Fi from the ESP's Wi-Fi storage and the wallet from
-  NerdMiner's `config.json` are taken over, the worker is
-  `<wallet>.WarpMiner`, the pool is WarpPool (Stratum V1, a share
-  difficulty of 0.005, about 40 shares an hour). Without NerdMiner's
-  settings it is offered in the board choice, never taken on its own.
+  bus and that still holds a NerdMiner's settings keeps them: Wi-Fi from
+  the ESP's Wi-Fi storage and the wallet from NerdMiner's `config.json`
+  are taken over, the worker is `<wallet>.WarpMiner`, the pool is
+  WarpPool (Stratum V1, a share difficulty of 0.005, about 40 shares an
+  hour). The board itself is picked by hand under "Which board is this?"
+  (since v0.1.48: an NMAxe on NMMiner looks the same from the bus and
+  would otherwise hash on its ESP32-S3 with its ASIC idle).
 - Stratum V2 works too: WarpPool from v1.37.1 recognises the board by its
   agent string (`warpaxe-cpu/… (nerdminer-class)`) and opens its channel
   at the same small difficulty. Other Sv2 pools may start a channel far

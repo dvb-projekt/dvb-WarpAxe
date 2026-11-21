@@ -135,16 +135,34 @@ const UNSUPPORTED_STOCK: &[(&str, &str, &[&str])] = &[
 /// chip) that WarpAxe cannot run: its name for the web UI. The chip
 /// alone still names it, so a board version ESP-Miner added after this
 /// list (a Supra Hex 703, reported 2026-11-18) is caught by its BM1368.
+///
+/// A stored device model decides alone: one on the list stops, any other
+/// goes on.
+/// A board that gets past this as a Gamma while it carries another chip
+/// is still stopped on its first start: it powers up cautiously and the
+/// chip id refuses the choice (`choice::FirstStart::WrongChip`) before the
+/// full voltage. The board version and the chip name only count when no model
+/// is stored, so a firmware that reuses ESP-Miner's numbers or chip names
+/// for a board WarpAxe runs is not refused. The same rule as the web
+/// installer's `unsupportedStock` (web/flasher/index.html).
 pub fn from_stock_unsupported(
     devicemodel: Option<&str>,
     asicmodel: Option<&str>,
     boardversion: Option<&str>,
 ) -> Option<&'static str> {
-    let model = devicemodel.unwrap_or("").trim();
+    // Board versions no board WarpAxe runs stores, named whatever the
+    // model says: the StarMiner's fork stores "gamma" with "601a".
     let version = boardversion.unwrap_or("").trim();
+    if let Some(&(_, name)) = UNSUPPORTED_VERSION
+        .iter()
+        .find(|(v, _)| version.eq_ignore_ascii_case(v))
+    {
+        return Some(name);
+    }
+    let model = devicemodel.unwrap_or("").trim();
     if let Some(&(_, name, _)) = UNSUPPORTED_STOCK
         .iter()
-        .find(|(m, _, v)| model.eq_ignore_ascii_case(m) || v.contains(&version))
+        .find(|(m, _, _)| model.eq_ignore_ascii_case(m))
     {
         return Some(name);
     }
@@ -154,6 +172,16 @@ pub fn from_stock_unsupported(
         .is_some_and(|p| p.eq_ignore_ascii_case("zyber"))
     {
         return Some("TinyChipHub Zyber");
+    }
+    if !model.is_empty() {
+        return None;
+    }
+    let version = boardversion.unwrap_or("").trim();
+    if let Some(&(_, name, _)) = UNSUPPORTED_STOCK
+        .iter()
+        .find(|(_, _, v)| !version.is_empty() && v.contains(&version))
+    {
+        return Some(name);
     }
     let asic = asicmodel.unwrap_or("").trim();
     [
@@ -165,6 +193,16 @@ pub fn from_stock_unsupported(
     .find(|(chip, _)| asic.eq_ignore_ascii_case(chip))
     .map(|&(_, name)| name)
 }
+
+/// Board versions that name a board WarpAxe cannot run yet whatever
+/// device model sits next to them. The StarMiner
+/// (github.com/awxhw/StarMiner, `config-601a.cvs`): a Gamma fed with
+/// 12 V that stores device model "gamma" and board version "601a"; on
+/// the bus it looks like a Gamma, and the Gamma profile sets the
+/// regulator up for 5 V, which then shuts off at 12 V. Kept off until a
+/// StarMiner profile is in (feat/starminer). The same list as the web
+/// installer's `UNSUPPORTED_VERSION`.
+const UNSUPPORTED_VERSION: &[(&str, &str)] = &[("601a", "StarMiner (Bitaxe Gamma for 12 V)")];
 
 /// Board versions the stock firmware stores for boards WarpAxe carries
 /// a profile for but has never run: offered, not taken.
@@ -301,8 +339,11 @@ pub fn from_bus(bitaxe_bus: &[u8], nerd_bus: &[u8], vin_v: Option<f32>) -> Detec
 /// together exist on no other board: that is the NerdNOS, taken outright
 /// (2026-10-08; before, it was offered first and chosen by hand). The
 /// thermistor alone still only offers it: nothing may drive a chip's
-/// reset line on a guess. A bare board with NerdMiner's settings becomes
-/// the devkit as before; without any sign the choice is open.
+/// reset line on a guess. A bare board with NerdMiner's settings is
+/// offered as the devkit, not taken: an NMAxe (a BM1366 board on NMMiner,
+/// a NerdMiner fork) looks the same from here, and taken as the devkit it
+/// hashed on the ESP32-S3 with its ASIC idle (2026-11-21). Without any
+/// sign the choice is open.
 pub fn bare_board(
     nerdminer_settings: bool,
     thermistor: bool,
@@ -323,9 +364,9 @@ pub fn bare_board(
             &[&NERDNOS, &T_DISPLAY_S3_DEVKIT],
             "a thermistor divider on GPIO2: the NerdNOS, or a T-Display-S3",
         ),
-        (false, true) => Detection::Board(
-            &T_DISPLAY_S3_DEVKIT,
-            "nothing answered, a NerdMiner's settings in flash: the T-Display-S3 devkit",
+        (false, true) => Detection::Choose(
+            &[&T_DISPLAY_S3_DEVKIT],
+            "nothing answered, a NerdMiner's settings in flash: a T-Display-S3, or a board WarpAxe does not know (an NMAxe looks the same)",
         ),
         (false, false) => Detection::Choose(&[], "no known chips answered"),
     }
@@ -348,7 +389,10 @@ pub fn detect(
     // A Bitaxe AxeOS runs and WarpAxe does not: named, nothing powered.
     // Before the bus, which would take a Supra or an Ultra for a Gamma.
     if let Some(m) = from_stock_unsupported(stock.0, stock.1, stock.2) {
-        return Detection::Unsupported(m, "board model stored by the stock firmware (AxeOS)");
+        return Detection::Unsupported(
+            m,
+            "board model or version stored by the stock firmware (AxeOS)",
+        );
     }
     // The stock keys only ever name a tested board outright (the Bitaxe
     // Gamma); the bus takes the Nano, the Gaia and the Gamma on its own.
@@ -418,9 +462,10 @@ mod tests {
             bare_board(false, true, Some(0)),
             Detection::Choose(..)
         ));
-        assert!(
-            matches!(bare_board(true, false, None), Detection::Board(p, _) if p.name == "t-display-s3")
-        );
+        assert!(matches!(
+            bare_board(true, false, None),
+            Detection::Choose(..)
+        ));
     }
 
     use super::*;
@@ -536,6 +581,85 @@ mod tests {
         );
         assert_eq!(from_stock_unsupported(None, None, None), None);
         assert_eq!(from_stock_unsupported(Some(""), Some(""), Some("")), None);
+    }
+
+    #[test]
+    fn a_starminer_is_named_by_its_model_or_its_board_version() {
+        // As its factory settings store it (config-601a.cvs).
+        assert_eq!(
+            from_stock_unsupported(Some("gamma"), Some("BM1370"), Some("601a")),
+            Some("StarMiner (Bitaxe Gamma for 12 V)")
+        );
+        assert_eq!(
+            from_stock_unsupported(Some("GammaV2"), Some("BM1370"), Some("601A")),
+            Some("StarMiner (Bitaxe Gamma for 12 V)")
+        );
+        assert_eq!(
+            from_stock_unsupported(None, Some("BM1370"), Some("601a")),
+            Some("StarMiner (Bitaxe Gamma for 12 V)")
+        );
+        // A Gamma's own numbers stay a Gamma.
+        assert_eq!(
+            from_stock_unsupported(Some("Gamma"), Some("BM1370"), Some("601")),
+            None
+        );
+        assert_eq!(
+            from_stock_unsupported(None, Some("BM1370"), Some("601")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_stored_model_decides_alone() {
+        // Model stored and supported: board version and chip do not count.
+        assert_eq!(
+            from_stock_unsupported(Some("gamma"), Some("BM1368"), Some("401")),
+            None
+        );
+        assert_eq!(
+            from_stock_unsupported(Some(" GAMMA "), Some("BM1397"), Some("102")),
+            None
+        );
+        assert_eq!(
+            from_stock_unsupported(Some("someboard"), Some("BM1366"), Some("703")),
+            None
+        );
+        // Model stored and unsupported: refused, whatever else is stored.
+        assert_eq!(
+            from_stock_unsupported(Some("supra"), Some("BM1370"), Some("601")),
+            Some("Bitaxe Supra (BM1368)")
+        );
+        assert_eq!(
+            from_stock_unsupported(Some("Ultra"), None, None),
+            Some("Bitaxe Ultra (BM1366)")
+        );
+        assert_eq!(
+            from_stock_unsupported(Some("zyber20x"), Some("BM1370"), Some("601")),
+            Some("TinyChipHub Zyber")
+        );
+        // No model: an unsupported board version or chip still names it.
+        assert_eq!(
+            from_stock_unsupported(None, None, Some("702")),
+            Some("Bitaxe Supra Hex (6× BM1368)")
+        );
+        assert_eq!(
+            from_stock_unsupported(Some("  "), Some("BM1370"), Some(" 401 ")),
+            Some("Bitaxe Supra (BM1368)")
+        );
+        assert_eq!(
+            from_stock_unsupported(None, Some("BM1368"), Some("703")),
+            Some("Bitaxe (BM1368)")
+        );
+        assert_eq!(
+            from_stock_unsupported(Some(""), Some("bm1397"), None),
+            Some("Bitaxe (BM1397)")
+        );
+        // No model and nothing unsupported: goes on.
+        assert_eq!(
+            from_stock_unsupported(None, Some("BM1370"), Some("601")),
+            None
+        );
+        assert_eq!(from_stock_unsupported(Some(" "), None, Some(" ")), None);
     }
 
     #[test]
@@ -739,12 +863,17 @@ mod tests {
     }
 
     /// A thermistor on GPIO2 puts the NerdNOS first in the choice, never
-    /// takes it; NerdMiner's settings alone still make the devkit.
+    /// takes it; NerdMiner's settings alone only offer the devkit (an
+    /// NMAxe on NMMiner looks the same).
     #[test]
-    fn a_bare_t_display_is_the_devkit_a_thermistor_offers_the_nerdnos() {
-        assert!(
-            matches!(bare_board(true, false, None), Detection::Board(p, _) if p.name == "t-display-s3")
-        );
+    fn a_bare_t_display_is_offered_as_the_devkit_a_thermistor_offers_the_nerdnos() {
+        match bare_board(true, false, None) {
+            Detection::Choose(c, _) => assert_eq!(
+                c.iter().map(|p| p.name).collect::<Vec<_>>(),
+                ["t-display-s3"]
+            ),
+            d => panic!("{d:?}"),
+        }
         for settings in [true, false] {
             match bare_board(settings, true, None) {
                 Detection::Choose(c, _) => assert_eq!(
