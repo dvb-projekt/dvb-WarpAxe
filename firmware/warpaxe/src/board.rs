@@ -1434,6 +1434,12 @@ enum Thermal {
 }
 
 impl Thermal {
+    /// Whether the sensor reads a chip's unpowered diode as a value
+    /// rather than a fault: the CTF2301B in the EMC2101's place.
+    fn dark_diode_reads_a_value(&self) -> bool {
+        matches!(self, Thermal::Emc2101(t) if t.is_ctf2301b())
+    }
+
     fn chip_temp_c(&mut self) -> Result<f32, String> {
         match self {
             Thermal::Ntc { temp, .. } => {
@@ -2006,16 +2012,25 @@ fn start_nerd(profile: &'static Profile, bus: SharedI2c) {
 /// The EMC2101 on the chip diode, fan at full speed until the first
 /// reading; `None` when the profile has none or it does not answer.
 fn emc2101_thermal(profile: &'static Profile, bus: &SharedI2c) -> Option<Thermal> {
-    let mut thermal = profile.emc2101().map(|c| Emc2101::new(bus.clone(), c));
+    // The wait is for a CTF2301B's range test at init (an EMC2101 never
+    // waits).
+    let mut thermal = profile.emc2101().map(|c| {
+        Emc2101::new(bus.clone(), c)
+            .with_delay(|ms| std::thread::sleep(Duration::from_millis(ms.into())))
+    });
     if let Some(t) = thermal.as_mut() {
         match t.init().and_then(|()| t.set_fan_percent(100)) {
             Ok(()) => log::info!(
-                "board: {} up, fan 100 %",
-                if t.is_ctf2301b() {
-                    "CTF2301B (EMC2101-compatible)"
-                } else {
-                    "EMC2101"
-                }
+                "board: {} up, fan 100 % (die register {:?}, bit 2 moves it by {:?})",
+                match t.ctf_extended() {
+                    Some(Some(true)) => "CTF2301B (EMC2101-compatible, extended range)",
+                    Some(Some(false)) => "CTF2301B (EMC2101-compatible, standard range)",
+                    Some(None) =>
+                        "CTF2301B (EMC2101-compatible, bit 2 unclear: no chip temperature)",
+                    None => "EMC2101",
+                },
+                t.ctf_die_raw(),
+                t.ctf_bit2_jump()
             ),
             Err(e) => {
                 log::error!("board: EMC2101 init failed: {e:?}");
@@ -2433,7 +2448,15 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
                             .ok_or_else(|| "implausible reading".to_string())
                     })
                 };
-                let first = checked(t.chip_temp_c());
+                // A CTF2301B reads its unpowered diode as a temperature
+                // (101 °C on a StarMiner at boot, 2026-11-21) where an
+                // EMC2101 gives the fault code: with the rail off its
+                // reading counts as none, as an EMC2101's would.
+                let first = if !rail_on && t.dark_diode_reads_a_value() {
+                    Err("the chip's diode is unpowered (rail off)".to_string())
+                } else {
+                    checked(t.chip_temp_c())
+                };
                 // A second chip with its own diode: fan and stop line
                 // act on the hotter of the two, and a diode that read
                 // before and fails now makes the temperature unknown,
