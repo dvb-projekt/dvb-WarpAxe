@@ -554,6 +554,15 @@ mod tests {
                 "",
             ),
             r(
+                &BITAXE_STARMINER,
+                &[T546, E2101, OLED],
+                &[],
+                Some(12.1),
+                None,
+                false,
+                "",
+            ),
+            r(
                 &BITFORGE_NANO,
                 &[T546, INA, MUX],
                 &[],
@@ -899,13 +908,36 @@ mod tests {
                 nominal_v: 12
             })
         );
-        // Only that pair is judged by the input class: a Nano, a Turbo
+        // The Bitaxe Gamma (and Duo) and the StarMiner: the same parts on
+        // the same pins, 5 V against 12 V.
+        assert_eq!(
+            on(&BITAXE_GAMMA, "bitaxe-starminer"),
+            Err(Reason::InputVoltage {
+                read_dv: 121,
+                nominal_v: 5
+            })
+        );
+        assert_eq!(
+            on(&BITAXE_STARMINER, "bitaxe-gamma"),
+            Err(Reason::InputVoltage {
+                read_dv: 51,
+                nominal_v: 12
+            })
+        );
+        // Only these pairs are judged by the input class: a Nano, a Turbo
         // or a Hex whose regulator reads an odd VIN keeps running on
         // what its parts say.
-        assert!(class_ambiguous(&NERDAXE_GAMMA) && class_ambiguous(&NERDAXE_GAIA));
+        for p in [
+            &NERDAXE_GAMMA,
+            &NERDAXE_GAIA,
+            &BITAXE_GAMMA,
+            &BITAXE_GAMMA_DUO,
+            &BITAXE_STARMINER,
+        ] {
+            assert!(class_ambiguous(p), "{}", p.name);
+        }
         for p in [
             &BITFORGE_NANO,
-            &BITAXE_GAMMA,
             &BITAXE_GAMMA_TURBO,
             &BITAXE_GAMMA_HEX,
             &NERDQAXE_PLUSPLUS_REV7,

@@ -94,6 +94,19 @@ impl Config {
         phase_check: false,
     };
 
+    /// The StarMiner's `GAMMA_V2` (awxhw/StarMiner, `main/power/vcore.c`
+    /// `get_tps546_config`, 2026-11-20): the 5 V Gamma's single TPS546
+    /// on a 12 V input. Output, current and phase values are
+    /// [`Config::BITAXE_5V`]'s; only the input window differs (on at
+    /// 11 V, off at 10.5 V, warning at 11 V, fault at 14 V).
+    pub const STARMINER_12V: Config = Config {
+        vin_on: 11.0,
+        vin_off: 10.5,
+        vin_uv_warn: 11.0,
+        vin_ov_fault: 14.0,
+        ..Config::BITAXE_5V
+    };
+
     /// NerdOS `drivers/nerdaxe/TPS546` as the NerdAxe Gaia sets it up
     /// (BitMaker fork, `nerdaxegaia.cpp` ae509770): the 5 V driver
     /// defaults with the 12 V input window (on 10.5, off 9.5, UV warn
@@ -1027,6 +1040,7 @@ mod tests {
             ("gaia", Config::NERDAXE_GAIA),
             ("nano", Config::BITFORGE_NANO),
             ("gamma turbo", Config::GAMMA_TURBO),
+            ("starminer", Config::STARMINER_12V),
             ("naja duo", Config::NAJA_DUO),
             ("gamma hex", Config::GAMMA_HEX),
             ("rev 7", Config::NERDQAXE_PLUSPLUS_REV7),

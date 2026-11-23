@@ -1517,6 +1517,12 @@ enum Thermal {
 }
 
 impl Thermal {
+    /// Whether the sensor reads a chip's unpowered diode as a value
+    /// rather than a fault: the CTF2301B in the EMC2101's place.
+    fn dark_diode_reads_a_value(&self) -> bool {
+        matches!(self, Thermal::Emc2101(t) if t.is_ctf2301b())
+    }
+
     fn chip_temp_c(&mut self) -> Result<f32, String> {
         match self {
             Thermal::Ntc { temp, .. } => {
@@ -2096,8 +2102,34 @@ fn emc2101_thermal(profile: &'static Profile, bus: &SharedI2c) -> Option<Thermal
     let mut thermal = profile.emc2101().map(|c| Emc2101::new(bus.clone(), c));
     if let Some(t) = thermal.as_mut() {
         match retry_init(|| t.init().and_then(|()| t.set_fan_percent(100))) {
-            Ok(()) => log::info!("board: EMC2101 up, fan 100 %"),
+            Ok(()) => log::info!(
+                "board: {} up, fan 100 %",
+                if t.is_ctf2301b() {
+                    "CTF2301B (diode registers at power-up values)"
+                } else {
+                    "EMC2101"
+                }
+            ),
             Err(e) => fan_chip_gone("EMC2101", format!("{e:?}")),
+        }
+    }
+    // A CTF2301B's registers go to the log once, the core on, so a
+    // diagnostics file shows what the part holds on this board.
+    if let Some(Some(dump)) = thermal.as_mut().map(|t| t.ctf_dump()) {
+        match dump {
+            Ok(regs) => {
+                for (row, chunk) in regs[..0x50].chunks(16).enumerate() {
+                    let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
+                    log::info!("board: ctf2301b {:02x}: {}", row * 16, hex.join(" "));
+                }
+                log::info!(
+                    "board: ctf2301b fd-ff: {:02x} {:02x} {:02x}",
+                    regs[0x50],
+                    regs[0x51],
+                    regs[0x52]
+                );
+            }
+            Err(e) => log::warn!("board: ctf2301b register dump failed: {e:?}"),
         }
     }
     thermal
@@ -2509,7 +2541,15 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
                             .ok_or_else(|| "implausible reading".to_string())
                     })
                 };
-                let first = checked(t.chip_temp_c());
+                // A CTF2301B reads its unpowered diode as a temperature
+                // (101 °C on a StarMiner at boot, 2026-11-21) where an
+                // EMC2101 gives the fault code: with the rail off its
+                // reading counts as none, as an EMC2101's would.
+                let first = if !rail_on && t.dark_diode_reads_a_value() {
+                    Err("the chip's diode is unpowered (rail off)".to_string())
+                } else {
+                    checked(t.chip_temp_c())
+                };
                 // A second chip with its own diode: fan and stop line
                 // act on the hotter of the two, and a diode that read
                 // before and fails now makes the temperature unknown,
@@ -3494,6 +3534,16 @@ fn gate(
                 reason_text(r)
             );
             crate::events::record("board", warpaxe_diag::events::detail::refused(p.name, r));
+            // A board the detection took and saved on a first start has no
+            // `boardok` entry yet: without one, the next boot would read its
+            // boardModel as an earlier version's and run it unchecked (a
+            // StarMiner carrying ESP-Miner's Gamma keys, refused for its
+            // 12 V). Marked pending, it is checked again.
+            if config::verified_board().is_none() {
+                if let Err(e) = config::set_verified_board(config::BOARD_PENDING) {
+                    log::warn!("board: marking the refused board pending failed: {e}");
+                }
+            }
             // On the main task, before the restart the web UI will ask
             // for; without a board thread nothing else flushes.
             crate::events::flush();
