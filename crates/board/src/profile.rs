@@ -1527,6 +1527,15 @@ pub const UNDETECTED_OLED_BITAXE: Profile = Profile {
     ..UNDETECTED
 };
 
+/// [`UNDETECTED_OLED_BITAXE`] turned over, for a Bitaxe-type carrier
+/// whose OLED is mounted the other way round (the StarMiner): without
+/// it a pending StarMiner ran with no display and no bus at all, dark
+/// and fan untouched while it waited for the board choice (2026-11-23).
+pub const UNDETECTED_OLED_BITAXE_FLIPPED: Profile = Profile {
+    display_flip: true,
+    ..UNDETECTED_OLED_BITAXE
+};
+
 /// The profile to run on while the owner chooses between `candidates`:
 /// [`UNDETECTED`] with their display when they all share one (display,
 /// its bus and orientation), so the setup hotspot's password is shown;
@@ -1553,6 +1562,7 @@ pub fn undetected_for(candidates: &[&Profile]) -> &'static Profile {
         &UNDETECTED_LCD_FLIPPED,
         &UNDETECTED_LCD,
         &UNDETECTED_OLED_BITAXE,
+        &UNDETECTED_OLED_BITAXE_FLIPPED,
     ]
     .into_iter()
     .find(|u| same(u))
@@ -2225,6 +2235,12 @@ mod tests {
         let p = undetected_for(&[&BITAXE_GAMMA_TURBO]);
         assert_eq!(p.display, BITAXE_GAMMA.display);
         assert_eq!(p.i2c, BITAXE_GAMMA.i2c);
+        // The StarMiner: the same OLED and bus, turned over.
+        let p = undetected_for(&[&BITAXE_STARMINER]);
+        assert_eq!(p.display, BITAXE_STARMINER.display);
+        assert_eq!(p.i2c, BITAXE_STARMINER.i2c);
+        assert!(p.display_flip);
+        assert_eq!(p.asic_count, 0);
         // No display, or candidates that disagree: none.
         assert_eq!(undetected_for(&[&BITFORGE_NANO]).display, Display::None);
         assert_eq!(
