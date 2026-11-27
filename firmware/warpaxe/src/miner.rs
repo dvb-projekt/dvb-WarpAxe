@@ -987,14 +987,16 @@ fn run(mut uart: ChipUart) {
                         });
                         // The share first: what follows may write to flash
                         // (a new best difficulty, a block's record), and a
-                        // block's share must not wait for that.
-                        if diff >= want {
+                        // block's share must not wait for that. A block
+                        // goes out even below the share difficulty (a
+                        // test network under a high pool difficulty).
+                        let block = block::meets_target(&hash, job.nbits);
+                        if diff >= want || block {
                             // How old the stratum job is at submit time, in
                             // notifies and seconds: a pool keeps only a few
                             // recent jobs, older ones come back "stale".
                             let age_n = stratum::state().jobs_received.saturating_sub(*job_seq);
                             let age_s = diag::uptime_s().saturating_sub(*job_t);
-                            let block = block::meets_target(&hash, job.nbits);
                             if stratum::submit(job, f.ntime, f.nonce, f.version ^ job.version, block) {
                                 update(|s| {
                                     s.shares_sent += 1;

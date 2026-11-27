@@ -248,6 +248,10 @@ const SESSION_JOBS_MAX: usize = 64;
 /// Shares dropped because their job came from an earlier session
 /// (`sharesDroppedOldSession` in the API).
 pub static OLD_SESSION_SHARES: AtomicU32 = AtomicU32::new(0);
+/// The pool set a difficulty in this session. Until then the state still
+/// holds the previous pool's, and a notify is recorded under 0 (the
+/// current difficulty decides) rather than under that.
+static DIFFICULTY_SET: AtomicBool = AtomicBool::new(false);
 static EXTRANONCE2: Mutex<u32> = Mutex::new(0);
 static SUBMIT: Mutex<Option<Sender<Outgoing>>> = Mutex::new(None);
 static NEXT_ID: Mutex<u64> = Mutex::new(100);
@@ -371,8 +375,11 @@ fn publish(feed: Feed, clean: bool) {
             s.last_clean_uptime_s = diag::uptime_s();
         }
         // The difficulty this notify comes under: a pool sends a change
-        // before the notify it applies to.
-        (s.jobs_received, s.clean_jobs, s.difficulty)
+        // before the notify it applies to. None set in this session yet
+        // (a notify ahead of the first set_difficulty): 0, not the last
+        // pool's, so the current one decides once it comes.
+        let diff = if DIFFICULTY_SET.load(Ordering::Relaxed) { s.difficulty } else { 0.0 };
+        (s.jobs_received, s.clean_jobs, diff)
     };
     *NOTIFY.lock().unwrap() = Some((feed, seq, clean_seq, diff));
     // Work from a pool: it answers (and ends an outage).
@@ -985,6 +992,7 @@ fn run() {
             s.authorized = false;
             s.pool_ip.clear();
         });
+        DIFFICULTY_SET.store(false, Ordering::Relaxed);
         let started = Instant::now();
         let jobs_before = state().jobs_received;
         // Only this session's verdict counts (a `continue` above could
@@ -1628,6 +1636,7 @@ fn session(
             Incoming::SetDifficulty(d) => {
                 log::info!("stratum: difficulty {}", fmt_difficulty(d));
                 update(|s| s.difficulty = d);
+                DIFFICULTY_SET.store(true, Ordering::Relaxed);
                 if let Some(s) = sess.as_mut() {
                     s.difficulty = d;
                 }
@@ -2152,6 +2161,7 @@ fn on_v2_event(ev: Event, user: &str, started: &Instant) -> anyhow::Result<()> {
         Event::Difficulty(d) => {
             log::info!("stratum: difficulty {}", fmt_difficulty(d));
             update(|s| s.difficulty = d);
+            DIFFICULTY_SET.store(true, Ordering::Relaxed);
         }
         Event::Job(t) => {
             let clean = t.clean;

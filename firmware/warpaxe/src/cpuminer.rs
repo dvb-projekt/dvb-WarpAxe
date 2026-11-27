@@ -665,7 +665,6 @@ fn found(job: &CpuJob, nonce: u32, hash: [u8; 32], from_hw: bool) {
             *b = diff;
         }
     }
-    let st = stratum::state();
     // The higher of the pool difficulty when this job came and now
     // (stratum::share_difficulty).
     let floor = stratum::share_difficulty(&job.job.job_id);
@@ -682,9 +681,10 @@ fn found(job: &CpuJob, nonce: u32, hash: [u8; 32], from_hw: bool) {
             job.job.ntime
         );
     });
-    if diff >= want {
-        let age_n = st.jobs_received.saturating_sub(job.seq);
-        let block = warpaxe_stratum::block::meets_target(&hash, job.job.nbits);
+    // A block goes out even below the share difficulty.
+    let block = warpaxe_stratum::block::meets_target(&hash, job.job.nbits);
+    if diff >= want || block {
+        let age_n = stratum::state().jobs_received.saturating_sub(job.seq);
         if stratum::submit(&job.job, job.job.ntime, nonce, 0, block) {
             log::info!(
                 "cpu miner: share diff {diff:.3} (want {want:.3}), nonce {nonce:08x}, job age {age_n}"
