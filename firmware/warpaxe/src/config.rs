@@ -203,6 +203,23 @@ pub struct Config {
     /// `docs/17`.
     #[serde(rename = "ipv6")]
     pub ipv6: bool,
+    /// A static IPv4 address instead of the router's DHCP (off by
+    /// default). It goes to the Ethernet HAT when a W5500 answered at
+    /// boot, else to the Wi-Fi station; the other interface keeps DHCP,
+    /// the setup hotspot and the USB link are untouched, IPv6 (SLAAC)
+    /// stays as it is. Applied at boot. If neither the gateway nor the
+    /// pool answers within `warpaxe_board::static_ip::GIVE_UP_S` of link,
+    /// the interface goes back to DHCP until the next restart (event
+    /// `static_ip_fallback`, `ipMode` "static-fallback").
+    ///
+    /// The switch and the five fields in one string,
+    /// `address,mask,gateway,dns,dns2`: the mask dotted or as a prefix
+    /// length ("24"), dns empty = the gateway, dns2 empty = none
+    /// (`warpaxe_board::static_ip::validate_packed`); a leading `-` = off
+    /// with the fields kept, empty = off. One field instead of six: each
+    /// field of `Config` costs 0.5 to 0.9 KB of image in its serde code.
+    #[serde(rename = "staticIpv4")]
+    pub static_ipv4: String,
     /// The rated output of the power supply that feeds this miner, whole
     /// watts; 0 = unknown. Only reported: WarpTune keeps a miner below
     /// 80 % of it and searches no higher than the stock point without it.
@@ -354,6 +371,7 @@ impl Default for Config {
             chip_init: String::new(),
             usb_subnet: 7,
             ipv6: true,
+            static_ipv4: String::new(),
             psu_watts: 0,
             // The screens of v0.1.30, spelt out: a device updated from
             // there shows no difference.
@@ -391,13 +409,19 @@ static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
 static NVS: Mutex<Option<EspNvs<NvsDefault>>> = Mutex::new(None);
 static PART: Mutex<Option<EspDefaultNvsPartition>> = Mutex::new(None);
 const KEY: &str = "config";
+/// The boot reads the stored JSON into a buffer of this size
+/// ([`init`]); [`save`] refuses a larger one, which would read back as
+/// defaults (no Wi-Fi: the hotspot only).
+const MAX_BYTES: usize = 4096;
+/// `staticIpv4` at most: five dotted addresses and four commas are 79.
+const STATIC_MAX: usize = 80;
 
 /// Load from NVS (or defaults) and remember the NVS handle for saves.
 pub fn init(part: EspDefaultNvsPartition) -> anyhow::Result<()> {
     *PART.lock().unwrap() = Some(part.clone());
     let nvs = EspNvs::new(part, "warpaxe", true)?;
-    let mut buf = vec![0u8; 4096];
-    let cfg = match nvs.get_raw(KEY, &mut buf) {
+    let mut buf = vec![0u8; MAX_BYTES];
+    let mut cfg = match nvs.get_raw(KEY, &mut buf) {
         Ok(Some(bytes)) => match serde_json::from_slice::<Config>(bytes) {
             Ok(c) => c,
             Err(e) => {
@@ -407,6 +431,12 @@ pub fn init(part: EspDefaultNvsPartition) -> anyhow::Result<()> {
         },
         _ => Config::default(),
     };
+    // Longer than a PATCH takes (only an old test build could store
+    // one): off, so it neither blocks a PATCH nor reaches the network.
+    if cfg.static_ipv4.len() > STATIC_MAX {
+        log::warn!("config: staticIpv4 too long, cleared (static IPv4 off)");
+        cfg.static_ipv4.clear();
+    }
     log::info!(
         "config: hostname={} wifi={:?} pool={}:{}",
         cfg.hostname,
@@ -1452,6 +1482,22 @@ impl Config {
         is_sv2(&self.fallback_protocol)
     }
 
+    /// The static IPv4 address is switched on (`staticIpv4` set and not
+    /// starting with `-`).
+    pub fn static_ip_on(&self) -> bool {
+        !self.static_ipv4.is_empty() && !self.static_ipv4.starts_with('-')
+    }
+
+    /// The static IPv4 settings, checked (whether or not the switch is on).
+    pub fn static_settings(
+        &self,
+    ) -> Result<warpaxe_board::static_ip::Settings, warpaxe_board::static_ip::Error> {
+        warpaxe_board::static_ip::validate_packed(
+            self.static_ipv4.trim_start_matches('-'),
+            self.usb_subnet,
+        )
+    }
+
     pub fn redacted(&self) -> Config {
         let mut c = self.clone();
         let mask = |v: &String| {
@@ -1490,7 +1536,14 @@ pub fn patch(v: &serde_json::Value) -> anyhow::Result<Config> {
             }
         }
     }
-    let mut cfg: Config = serde_json::from_value(cur)?;
+    // Read back through the boot's parser (bytes), not `from_value`: the
+    // firmware then carries one deserializer for `Config` instead of two
+    // (35 KB of image, docs/16). The text is the same document the
+    // tree holds, so every field reads as it would from the tree.
+    let text = serde_json::to_vec(&cur)?;
+    drop(cur);
+    let mut cfg: Config = serde_json::from_slice(&text)?;
+    drop(text);
     // A masked secret coming back in a PATCH means "keep what you have".
     let old = get();
     if cfg.wifi_pass == "***" {
@@ -1513,15 +1566,50 @@ pub fn patch(v: &serde_json::Value) -> anyhow::Result<Config> {
                 .map_err(|r| anyhow::anyhow!(r.text()))?;
         }
     }
+    // The static IPv4 fields are taken without spaces; switched on, they
+    // must make a working address (warpaxe_board::static_ip), so a typo
+    // is refused here rather than cutting the miner off at the next
+    // start. Switched off they are kept as typed, unchecked. Only a PATCH
+    // that touches them (or usbSubnet, whose /24 they must not overlap)
+    // is checked: a stored set never blocks other settings.
+    cfg.static_ipv4.retain(|c| c != ' ');
+    let touches_static = v.as_object().is_some_and(|o| {
+        o.keys()
+            .any(|k| k.starts_with("static") || k == "usbSubnet")
+    });
+    if touches_static && cfg.static_ipv4.len() > STATIC_MAX {
+        anyhow::bail!("staticIpv4 longer than {STATIC_MAX} characters");
+    }
+    if cfg.static_ip_on() && touches_static {
+        cfg.static_settings()
+            .map_err(|e| anyhow::anyhow!(e.text()))?;
+    }
     if cfg.payout_max_fee > warpaxe_stratum::payout_check::MAX_FEE_LIMIT {
         anyhow::bail!("payoutMaxFee is in tenths of a percent, 0 to 1000");
     }
-    save(&cfg)?;
+    store(&cfg, false)?;
     Ok(cfg)
 }
 
+/// Keep `cfg` and write it to NVS. For the firmware's own changes
+/// (safety clamps, migrations, the board choice): one too long for the
+/// boot's buffer is still taken in RAM for this boot, and the error says
+/// it was not saved. A PATCH changes nothing then ([`patch`]).
 pub fn save(cfg: &Config) -> anyhow::Result<()> {
+    store(cfg, true)
+}
+
+fn store(cfg: &Config, ram_anyway: bool) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec(cfg)?;
+    if bytes.len() > MAX_BYTES {
+        if ram_anyway {
+            *CONFIG.lock().unwrap() = Some(cfg.clone());
+        }
+        anyhow::bail!(
+            "settings too long ({} bytes, at most {MAX_BYTES}): nothing saved",
+            bytes.len()
+        );
+    }
     if let Some(nvs) = NVS.lock().unwrap().as_mut() {
         nvs.set_raw(KEY, &bytes)?;
     }
@@ -1970,7 +2058,7 @@ fn import_fans(stock: &Stock, cfg: &mut Config) -> bool {
 
 /// Screen orientation, colours and when it goes dark. `flipscreen` (NerdOS,
 /// pre-2.15 AxeOS) means what WarpAxe's switch means: the NerdOCTAXE-γ in
-/// Oliver's case runs flipped under both, and the Bitaxe Gamma's OLED
+/// the owner's case runs flipped under both, and the Bitaxe Gamma's OLED
 /// reads right with it on. AxeOS 2.15 turns the board's own orientation
 /// by `rotation` (0 = as the board comes, which on the Gamma is WarpAxe's
 /// flipped and on the Color boards its own way up; 180 = the other way;

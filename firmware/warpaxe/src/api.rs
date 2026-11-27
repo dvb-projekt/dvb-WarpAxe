@@ -55,7 +55,7 @@ const SELF_HEALS: [&str; 3] = ["chain_silent", "chip_silent", "domain_latch"];
 
 /// The chip name the API reports. The devkit (a profile without chips)
 /// names what actually hashes, so an AxeOS-style scanner lists it as
-/// what it is and not as a BM1370 (Warppool, Oliver, 2026-10-05).
+/// what it is and not as a BM1370 (Warppool, 2026-10-05).
 fn asic_model() -> &'static str {
     if board::devkit() {
         return "ESP32-S3 SHA";
@@ -392,6 +392,24 @@ pub fn system_info() -> serde_json::Value {
     if let (Some(o), Some(e)) = (v.as_object_mut(), eth.as_object()) {
         o.extend(e.clone());
     }
+    // IPv4 addressing of the LAN interface: `ipMode` dhcp, static-wait
+    // (static, nothing has answered yet), static (answered) or
+    // static-fallback (no answer, DHCP until a restart), and `ipv4Now`,
+    // the mask, gateway and DNS in use now as "mask,gateway,dns" (the
+    // hint next to the static fields; null without a LAN address).
+    v["ipMode"] = json!(crate::net::static_ip::mode());
+    v["ipv4Now"] = json!(crate::net::lan_ip4(&n).map(|i| {
+        let mut s = String::new();
+        for a in [i.mask, i.gateway, i.dns] {
+            if !s.is_empty() {
+                s.push(',');
+            }
+            if a != [0; 4] {
+                s += &std::net::Ipv4Addr::from(a).to_string();
+            }
+        }
+        s
+    }));
     // Discord notifications (docs/22): whether a webhook is set (never
     // the URL: it holds a token) and the last send's result (null
     // before the first): ok, HTTP code, error, what, unix time, uptime.
@@ -458,7 +476,8 @@ fn nerd_fans(
 }
 
 /// The regulator temperature the fans hold, °C (the second fan output on
-/// the Nerd boards, the one fan with the chip on the NerdAxe boards).
+/// the two-fan Nerd boards, the one fan with the chip on every other
+/// board with a fan: Bitaxe, NerdAxe, BitForge Nano).
 fn vr_target(cfg: &config::Config) -> u32 {
     if cfg.vr_target_temp > 0 {
         u32::from(cfg.vr_target_temp)
@@ -1011,6 +1030,9 @@ unsafe extern "C" fn local_only(
     fd: i32,
 ) -> esp_idf_svc::sys::esp_err_t {
     use esp_idf_svc::sys;
+    // A connection to a static address that waits for its first answer
+    // confirms it (`net::static_ip`).
+    crate::net::static_ip::note_inbound(fd);
     let mut buf = [0u8; 32];
     let mut len = buf.len() as sys::socklen_t;
     if sys::lwip_getpeername(fd, buf.as_mut_ptr() as *mut sys::sockaddr, &mut len) != 0 {
@@ -1422,7 +1444,7 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             return reply_json(
                 req,
                 409,
-                &json!({"shutdown": true, "error": "the fan and temperature chip did not answer at start; the chips stay off until a restart"}),
+                &json!({"shutdown": true, "error": "the fan chip did not answer at start; the chips stay off until a restart"}),
             );
         }
         board::set_shutdown(false);
@@ -1919,7 +1941,7 @@ pub(crate) fn flash_image(image: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The address a request came from ("192.168.178.20"), for the log of
+/// The address a request came from ("192.0.2.20"), for the log of
 /// actions that change the firmware; "?" if the socket does not say.
 fn peer(req: &mut Request<&mut esp_idf_svc::http::server::EspHttpConnection>) -> String {
     use esp_idf_svc::handle::RawHandle;

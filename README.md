@@ -11,9 +11,9 @@
 <p align="center">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
   <img alt="Rust" src="https://img.shields.io/badge/rust-stable%20%2B%20esp-orange">
-  <img alt="Tests" src="https://img.shields.io/badge/host%20tests-819%20passed-brightgreen">
+  <img alt="Tests" src="https://img.shields.io/badge/host%20tests-838%20passed-brightgreen">
   <img alt="Chip" src="https://img.shields.io/badge/chip-ESP32--S3-lightgrey">
-  <a href="https://git.warppool.org/dvb-projekt/dvb-WarpAxe/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.1.49-7B5CFF"></a>
+  <a href="https://git.warppool.org/dvb-projekt/dvb-WarpAxe/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.1.50-7B5CFF"></a>
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@ crates that run under `cargo test` against a simulated chain and a scripted
 I²C bus, so most of the firmware is tested on a laptop before it touches a
 miner.
 
-> **Status: early (v0.1.49).** It mines 24/7 under WarpTune on five
+> **Status: early (v0.1.50).** It mines 24/7 under WarpTune on five
 > boards, one of each: Bitaxe Gamma (since 25 September), NerdQAxe++ (Rev
 > 6.1, on Stratum V2), NerdOCTAXE-γ (Rev 3.1, 6-phase regulator, since 28
 > September), NerdAxe Gaia and BitForge Nano (since 29 September); since
@@ -546,8 +546,12 @@ back at any time with `GET /api/v1/display/frame`.
   speed, polarity. After the core voltage comes on — at start and after an
   overheat stop — the fans stay at full until the chips are near their
   target, then the PID takes over from there instead of running them down
-  on a cold board. Boards with one fan for chip and regulator (NerdAxe) run it for
-  whichever of the two needs more (regulator target 80 °C).
+  on a cold board. Boards with one fan for chip and regulator (Bitaxe,
+  NerdAxe, BitForge Nano) run it for whichever of the two needs more
+  (regulator target 80 °C, `vrTargetTemp`, on the dashboard's regulator
+  bar and in the expert settings with `?oc`). Without a
+  regulator reading a NerdAxe's fan runs at 100 %, set by hand or not
+  (since v0.1.50; up to v0.1.49 only with linkFans off).
 - Overheat shutdown of the core voltage at the stock firmware's lines
   (Bitaxe: chip 75 °C, regulator 105 °C as AxeOS stops; BitForge Nano the
   same, as ForgeOS stops, on ForgeOS's diode scale since v0.1.36;

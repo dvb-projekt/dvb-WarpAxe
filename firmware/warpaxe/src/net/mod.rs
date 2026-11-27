@@ -13,10 +13,39 @@ pub mod dial;
 pub mod eth;
 pub mod http;
 pub mod mdns;
+pub mod static_ip;
 pub mod usb;
 pub mod wifi;
 
 use std::sync::Mutex;
+
+/// An interface's IPv4 mask, gateway and first DNS server as it has them
+/// now (DHCP or static): the hint next to the static fields. Plain bytes,
+/// so the state copies without allocating; the API makes the text.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ip4 {
+    pub mask: [u8; 4],
+    pub gateway: [u8; 4],
+    pub dns: [u8; 4],
+}
+
+impl Ip4 {
+    pub fn of(netif: &esp_idf_svc::netif::EspNetif) -> Option<Ip4> {
+        use esp_idf_svc::handle::RawHandle;
+        use esp_idf_svc::sys;
+        let h = netif.handle();
+        let mut i = sys::esp_netif_ip_info_t::default();
+        // SAFETY: a valid netif handle and a plain out-parameter.
+        let ok = unsafe { sys::esp_netif_get_ip_info(h, &mut i) } == sys::ESP_OK;
+        (ok && i.ip.addr != 0).then(|| Ip4 {
+            mask: i.netmask.addr.to_ne_bytes(),
+            gateway: i.gw.addr.to_ne_bytes(),
+            // lwIP's one list, the server in use whichever interface set
+            // it; 0.0.0.0 for none or an IPv6 one.
+            dns: static_ip::dns_now(h, sys::esp_netif_dns_type_t_ESP_NETIF_DNS_MAIN),
+        })
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct NetState {
@@ -119,6 +148,34 @@ pub(crate) fn set_wifi(connected: bool, ip: Option<String>, rssi: Option<i32>) {
     s.wifi_connected = connected;
     s.wifi_ip = ip;
     s.wifi_rssi = rssi;
+    if !connected {
+        IP4.lock().unwrap().0 = None;
+    }
+}
+
+/// Mask, gateway and DNS of the station (`.0`) and the cable (`.1`), kept
+/// apart from [`NetState`] so the state every reader copies stays small.
+static IP4: Mutex<(Option<Ip4>, Option<Ip4>)> = Mutex::new((None, None));
+
+pub(crate) fn set_ip4(eth: bool, ip4: Option<Ip4>) {
+    let mut g = IP4.lock().unwrap();
+    if eth {
+        g.1 = ip4;
+    } else {
+        g.0 = ip4;
+    }
+}
+
+/// Mask, gateway and DNS of the LAN interface ([`NetState::lan_ip`]).
+pub fn lan_ip4(n: &NetState) -> Option<Ip4> {
+    let g = *IP4.lock().unwrap();
+    if n.eth_connected {
+        g.1
+    } else if n.wifi_connected {
+        g.0
+    } else {
+        None
+    }
 }
 
 /// What the Ethernet thread found and sees ([`eth`]).
@@ -143,6 +200,11 @@ pub(crate) fn set_hotspot(h: Option<(String, String)>) {
 static IP6_STARTED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
 pub(crate) fn set_ip6_started(at: Option<std::time::Instant>) {
+    // A fresh address: the first IPv6 race on it gets the longer head
+    // start again (`dial::FIRST_IPV6_RACE_DONE`).
+    if at.is_some() {
+        dial::rearm_first_ipv6_race();
+    }
     *IP6_STARTED.lock().unwrap() = at;
 }
 

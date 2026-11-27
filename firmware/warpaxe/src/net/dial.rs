@@ -16,11 +16,14 @@ use std::ffi::CString;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::os::fd::FromRawFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
-use warpaxe_stratum::dial::{host_port, interleave, ipv4_first, pool_host, Race, Step};
+use warpaxe_stratum::dial::{
+    host_port, interleave, ipv4_first, pool_host, Race, Step, FIRST_IPV6_STAGGER_MS, STAGGER_MS,
+};
 
 /// Most addresses kept per family. lwIP's resolver keeps
 /// `CONFIG_LWIP_DNS_MAX_HOST_IP` per name (1 in this build), so in
@@ -78,13 +81,15 @@ struct Cand {
 }
 
 /// Right after joining the network the router's prefix is still on its
-/// way (about 3 s after SLAAC starts on a FRITZ!Box, 2026-11-17), while the first pool
-/// connection follows the IPv4 address within a fraction of a second.
-/// That first connection waits up to this long, measured from the start
-/// of SLAAC, for a global or unique-local address; later ones never wait.
-/// On an IPv4-only network this is the one cost: up to 4 s once per
+/// way (3 s after SLAAC started on a FRITZ!Box on 2026-11-17; 5 s on the
+/// .42 and 7 s on the .41 on 2026-11-24, when the .41's first pool
+/// connection gave up waiting at 4 s and went over IPv4), while the
+/// first pool connection follows the IPv4 address within a fraction of
+/// a second. Connections in this window from the start of SLAAC wait for
+/// a global or unique-local address; later ones never wait. On an
+/// IPv4-only network this is the one cost: up to 10 s once per
 /// association.
-const FIRST_PREFIX_WAIT: Duration = Duration::from_secs(4);
+const FIRST_PREFIX_WAIT: Duration = Duration::from_secs(10);
 
 /// The station's IPv6 addresses beyond the link, waiting for them only in
 /// the first [`FIRST_PREFIX_WAIT`] of SLAAC.
@@ -271,7 +276,7 @@ fn start(c: &Cand) -> io::Result<i32> {
 }
 
 /// The socket's pending error after poll said it is done: 0 = connected.
-fn so_error(fd: i32) -> i32 {
+pub(super) fn so_error(fd: i32) -> i32 {
     let mut err: i32 = 0;
     let mut len = core::mem::size_of::<i32>() as u32;
     let r = unsafe {
@@ -312,6 +317,14 @@ pub fn pick(host: &str, port: u16, budget: Duration) -> anyhow::Result<SocketAdd
     }
 }
 
+/// Set by the first race of an association that leads with IPv6;
+/// cleared when SLAAC starts on a new association.
+static FIRST_IPV6_RACE_DONE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn rearm_first_ipv6_race() {
+    FIRST_IPV6_RACE_DONE.store(false, Ordering::Relaxed);
+}
+
 fn race(
     host: &str,
     port: u16,
@@ -323,7 +336,19 @@ fn race(
     }
     let t0 = Instant::now();
     let ms = |t0: Instant| t0.elapsed().as_millis() as u64;
-    let mut race = Race::new(cands.len(), 0, budget.as_millis() as u64);
+    // The first race of an association that leads with IPv6 gives it a
+    // longer head start ([`FIRST_IPV6_STAGGER_MS`]): the first IPv6
+    // packets on a fresh address are slow to get an answer. Taken once
+    // per association (rearmed with SLAAC), whatever the outcome.
+    let first_gap = if cands.len() > 1
+        && cands[0].addr.is_ipv6()
+        && !FIRST_IPV6_RACE_DONE.swap(true, Ordering::Relaxed)
+    {
+        FIRST_IPV6_STAGGER_MS
+    } else {
+        STAGGER_MS
+    };
+    let mut race = Race::with_first_gap(cands.len(), 0, budget.as_millis() as u64, first_gap);
     let mut pending: Vec<Pending> = Vec::new();
     let mut last_err: Option<String> = None;
     let close_all = |p: &mut Vec<Pending>| {

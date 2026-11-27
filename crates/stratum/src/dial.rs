@@ -18,6 +18,15 @@
 /// pending (RFC 8305 §5 recommends 250 ms).
 pub const STAGGER_MS: u64 = 250;
 
+/// The head start of the first address in the first race on a fresh
+/// IPv6 address (once per Wi-Fi association) that leads with IPv6. The
+/// first IPv6 packets after SLAAC are slow to get an answer (neighbour
+/// discovery on either side); on the fleet that took longer than
+/// [`STAGGER_MS`] (2026-11-23: IPv4 won 276–304 ms in on four boards
+/// while IPv6 to the same pool answered in ~21 ms from the Mac), so a
+/// dual-stack pool was reached over IPv4 until the next reconnect.
+pub const FIRST_IPV6_STAGGER_MS: u64 = 1000;
+
 /// The host part of a pool address as the user may type it: an IPv6
 /// literal in brackets (`[2001:db8::1]`, the usual form next to a port)
 /// loses them; surrounding spaces go. Anything else is returned as is.
@@ -120,18 +129,29 @@ pub struct Race {
     /// a failure: now).
     due_ms: u64,
     deadline_ms: u64,
+    /// The gap after the first start (later gaps are [`STAGGER_MS`]).
+    first_gap_ms: u64,
 }
 
 impl Race {
     /// `n` addresses, the first one due at `now_ms`, all of it over at
     /// `now_ms + budget_ms`.
     pub fn new(n: usize, now_ms: u64, budget_ms: u64) -> Race {
+        Race::with_first_gap(n, now_ms, budget_ms, STAGGER_MS)
+    }
+
+    /// As [`Race::new`], with `first_gap_ms` between the first and the
+    /// second start ([`FIRST_IPV6_STAGGER_MS`] for the first IPv6 dial
+    /// on a fresh address). A failure of the first address still starts the next
+    /// at once.
+    pub fn with_first_gap(n: usize, now_ms: u64, budget_ms: u64, first_gap_ms: u64) -> Race {
         Race {
             n,
             next: 0,
             pending: 0,
             due_ms: now_ms,
             deadline_ms: now_ms.saturating_add(budget_ms),
+            first_gap_ms,
         }
     }
 
@@ -145,7 +165,12 @@ impl Race {
             let i = self.next;
             self.next += 1;
             self.pending += 1;
-            self.due_ms = now_ms.saturating_add(STAGGER_MS);
+            let gap = if i == 0 {
+                self.first_gap_ms
+            } else {
+                STAGGER_MS
+            };
+            self.due_ms = now_ms.saturating_add(gap);
             return Step::Start(i);
         }
         if self.pending == 0 && self.next >= self.n {
@@ -227,17 +252,17 @@ mod tests {
     #[test]
     fn only_the_local_network_reaches_the_web_ui_over_ipv6() {
         let p = |s: &str| s.parse::<core::net::Ipv6Addr>().unwrap();
-        let own = [p("2a02:db8:1:8d60:9a88:e0ff:fe03:55c8"), p("fd00:1::5")];
+        let own = [p("2001:db8:1:10:1234:56ff:fe78:9abc"), p("fd00:1::5")];
         assert!(ipv6_peer_is_local(p("fe80::1"), &own));
-        assert!(ipv6_peer_is_local(p("fdc8:396b:5f6c::61"), &own));
-        assert!(ipv6_peer_is_local(p("::ffff:192.168.178.10"), &own));
+        assert!(ipv6_peer_is_local(p("fd12:3456:789a::61"), &own));
+        assert!(ipv6_peer_is_local(p("::ffff:192.0.2.10"), &own));
         assert!(ipv6_peer_is_local(p("::1"), &own));
-        assert!(ipv6_peer_is_local(p("2a02:db8:1:8d60::abcd"), &own));
+        assert!(ipv6_peer_is_local(p("2001:db8:1:10::abcd"), &own));
         // Same provider, another customer's /64; and the wider internet.
-        assert!(!ipv6_peer_is_local(p("2a02:db8:1:8d61::abcd"), &own));
+        assert!(!ipv6_peer_is_local(p("2001:db8:1:11::abcd"), &own));
         assert!(!ipv6_peer_is_local(p("2600:9000:a612:9253::1"), &own));
         // Without a global address of our own, no global peer is local.
-        assert!(!ipv6_peer_is_local(p("2a02:db8:1:8d60::abcd"), &[]));
+        assert!(!ipv6_peer_is_local(p("2001:db8:1:10::abcd"), &[]));
     }
 
     #[test]
@@ -278,6 +303,30 @@ mod tests {
         r.failed(60);
         assert_eq!(r.step(60), Step::GiveUp);
         assert_eq!(r.started(), 3);
+    }
+
+    #[test]
+    fn the_first_ipv6_dial_after_boot_gives_ipv6_a_longer_head_start() {
+        let mut r = Race::with_first_gap(3, 0, 10_000, FIRST_IPV6_STAGGER_MS);
+        assert_eq!(r.step(0), Step::Start(0));
+        assert_eq!(r.step(0), Step::Wait(1000));
+        assert_eq!(r.step(1000), Step::Start(1));
+        // Later gaps are the usual quarter second.
+        assert_eq!(r.step(1000), Step::Wait(250));
+        // A first address that fails at once does not hold the next back.
+        let mut r = Race::with_first_gap(2, 0, 10_000, FIRST_IPV6_STAGGER_MS);
+        assert_eq!(r.step(0), Step::Start(0));
+        r.failed(5);
+        assert_eq!(r.step(5), Step::Start(1));
+        // One address: the gap has nothing to hold back.
+        let mut r = Race::with_first_gap(1, 0, 10_000, FIRST_IPV6_STAGGER_MS);
+        assert_eq!(r.step(0), Step::Start(0));
+        assert_eq!(r.step(0), Step::Wait(10_000));
+        // A gap past the budget: the wait ends at the deadline.
+        let mut r = Race::with_first_gap(2, 0, 600, FIRST_IPV6_STAGGER_MS);
+        assert_eq!(r.step(0), Step::Start(0));
+        assert_eq!(r.step(0), Step::Wait(600));
+        assert_eq!(r.step(600), Step::GiveUp);
     }
 
     #[test]

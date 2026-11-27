@@ -32,6 +32,8 @@ use esp_idf_svc::netif::{EspNetif, NetifConfiguration};
 use esp_idf_svc::sys;
 use warpaxe_board::EthPins;
 
+use super::static_ip::{self, Guard, Step};
+
 /// SPI clock, as NerdOS runs the HAT (long wires on a header).
 const SPI_HZ: u32 = 2_000_000;
 /// Without an interrupt line the driver asks the chip this often.
@@ -250,6 +252,12 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
                 return;
             }
         };
+    // The static IPv4 address (`net::static_ip`) goes to the cable when
+    // the setting is on: set before each driver start, since a stop puts
+    // the netif back on DHCP.
+    let mut guard = static_ip::planned()
+        .map(|s| Guard::new(s, "ethernet"))
+        .filter(|g| static_ip::apply(eth.netif(), g.settings(), "ethernet"));
     if let Err(e) = eth.start() {
         log::error!("eth: start failed: {e}");
         super::set_eth(|s| s.eth_failed = true);
@@ -313,12 +321,14 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
             match &now_ip {
                 Some(a) => {
                     log::info!("eth: address {a}, the default route is the cable");
+                    super::set_ip4(true, super::Ip4::of(eth.netif()));
                     ip_since = Some(Instant::now());
                     moved = false;
                 }
                 None => {
                     log::warn!("eth: address gone, the default route is Wi-Fi (if up)");
                     ip_since = None;
+                    super::set_ip4(true, None);
                     link_since = link.then(Instant::now);
                     // A pool session still up on the cable's address is
                     // dead with it: end it now rather than wait for its
@@ -350,6 +360,11 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
                     log::warn!("eth: stop failed: {e}");
                 }
                 std::thread::sleep(Duration::from_secs(2));
+                if guard.as_ref().is_some_and(|g| {
+                    g.active() && !static_ip::apply(eth.netif(), g.settings(), "ethernet")
+                }) {
+                    guard = None;
+                }
                 if let Err(e) = eth.start() {
                     log::error!("eth: start failed: {e}");
                 }
@@ -357,6 +372,38 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
                 was_link = false;
                 dhcp_failed = true;
             }
+        }
+        // The lock-out guard: no answer on the static address for a few
+        // minutes of link and the cable goes back to DHCP for the boot.
+        // The DHCP client is started explicitly between stop and start:
+        // on the .41 the driver stop alone left the static address on the
+        // netif (2026-11-25), and the start brought it back.
+        if guard
+            .as_mut()
+            .is_some_and(|g| g.tick(eth.netif(), link && ip.is_some()) == Step::FallBack)
+        {
+            if let Err(e) = eth.stop() {
+                log::warn!("eth: stop failed: {e}");
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            static_ip::back_to_dhcp(eth.netif());
+            // The DHCP client start cleared lwIP's one DNS list, the
+            // station's servers too: back now. The driver start's link-up
+            // starts the client again and clears the list once more;
+            // `refill_dns` below puts them back after that.
+            static_ip::restore_other_dns(eth.netif());
+            if let Err(e) = eth.start() {
+                log::error!("eth: start failed: {e}");
+            }
+            link_since = None;
+            was_link = false;
+        }
+        // A cable without an address of its own: each link-up starts its
+        // DHCP client, which clears lwIP's one DNS list, the station's
+        // servers included (also without a static address: v0.1.49 lost
+        // the pool name then until the station's next lease).
+        if link && ip.is_none() {
+            static_ip::refill_dns(eth.netif());
         }
         if link {
             down_since = None;
