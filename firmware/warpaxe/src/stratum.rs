@@ -229,9 +229,10 @@ enum Outgoing {
     },
 }
 
-/// The newest work with its notify number and block-change number,
-/// published together so the miner's view of both stays in step.
-static NOTIFY: Mutex<Option<(Feed, u64, u64)>> = Mutex::new(None);
+/// The newest work with its notify number, block-change number and the
+/// pool difficulty in force when it came, published together so the
+/// miner's view of them stays in step.
+static NOTIFY: Mutex<Option<(Feed, u64, u64, f64)>> = Mutex::new(None);
 /// The job ids the miner has taken from this session's work
 /// (`next_job`), newest last, at most [`SESSION_JOBS_MAX`]. Emptied when
 /// a session ends, with [`NOTIFY`]. A share for a job not in it was found
@@ -239,7 +240,9 @@ static NOTIFY: Mutex<Option<(Feed, u64, u64)>> = Mutex::new(None);
 /// new pool's first job arrives) and would only come back stale: it is
 /// dropped and counted instead of sent (device test 2026-11-22: 1 reject
 /// after a V2 → V1 switch, 9 during a session without a job yet).
-static SESSION_JOBS: Mutex<std::collections::VecDeque<String>> =
+/// Each id with the pool difficulty its notify came under
+/// ([`share_difficulty`]).
+static SESSION_JOBS: Mutex<std::collections::VecDeque<(String, f64)>> =
     Mutex::new(std::collections::VecDeque::new());
 const SESSION_JOBS_MAX: usize = 64;
 /// Shares dropped because their job came from an earlier session
@@ -303,7 +306,7 @@ fn update(f: impl FnOnce(&mut StratumState)) {
 /// re-submitting work to the chips never repeats a nonce space.
 pub fn next_job() -> Option<(Job, u64, u64)> {
     let g = NOTIFY.lock().unwrap();
-    let (feed, seq, clean_seq) = g.as_ref()?;
+    let (feed, seq, clean_seq, diff) = g.as_ref()?;
     let size = match feed {
         Feed::V1(session, _) => session.extranonce2_size,
         Feed::V2(t) => t.extranonce2_size,
@@ -321,15 +324,20 @@ pub fn next_job() -> Option<(Job, u64, u64)> {
     }?;
     {
         let mut ids = SESSION_JOBS.lock().unwrap();
-        if ids.back() != Some(&job.job_id) {
+        if ids.back().map(|(id, _)| id) != Some(&job.job_id) {
             // A pool that sends an earlier id again moves it to the back,
-            // so the cap drops the ids not used for longest.
-            if let Some(i) = ids.iter().position(|id| *id == job.job_id) {
-                ids.remove(i);
+            // so the cap drops the ids not used for longest. It keeps the
+            // higher of its two difficulties: either may be the one the
+            // pool judges its shares on.
+            let mut d = *diff;
+            if let Some(i) = ids.iter().position(|(id, _)| *id == job.job_id) {
+                if let Some((_, old)) = ids.remove(i) {
+                    d = d.max(old);
+                }
             } else if ids.len() >= SESSION_JOBS_MAX {
                 ids.pop_front();
             }
-            ids.push_back(job.job_id.clone());
+            ids.push_back((job.job_id.clone(), d));
         }
     }
     Some((job, *seq, *clean_seq))
@@ -341,7 +349,7 @@ pub fn next_job() -> Option<(Job, u64, u64)> {
 /// never judged on a hash from one job and a height from another.
 pub fn tip() -> Option<([u8; 32], u64)> {
     let g = NOTIFY.lock().unwrap();
-    let (feed, _, _) = g.as_ref()?;
+    let (feed, _, _, _) = g.as_ref()?;
     Some(match feed {
         Feed::V1(_, prepared) => (*prepared.prev_hash(), prepared.height()),
         Feed::V2(t) => (t.prev_hash, t.height()),
@@ -353,7 +361,7 @@ pub fn tip() -> Option<([u8; 32], u64)> {
 /// against the counters, so the order of the two writes no longer
 /// matters.
 fn publish(feed: Feed, clean: bool) {
-    let (seq, clean_seq) = {
+    let (seq, clean_seq, diff) = {
         let mut g = STATE.lock().unwrap();
         let s = g.get_or_insert_with(StratumState::default);
         s.jobs_received += 1;
@@ -362,11 +370,30 @@ fn publish(feed: Feed, clean: bool) {
             s.clean_jobs += 1;
             s.last_clean_uptime_s = diag::uptime_s();
         }
-        (s.jobs_received, s.clean_jobs)
+        // The difficulty this notify comes under: a pool sends a change
+        // before the notify it applies to.
+        (s.jobs_received, s.clean_jobs, s.difficulty)
     };
-    *NOTIFY.lock().unwrap() = Some((feed, seq, clean_seq));
+    *NOTIFY.lock().unwrap() = Some((feed, seq, clean_seq, diff));
     // Work from a pool: it answers (and ends an outage).
     pools(|w, now| w.answered(now));
+}
+
+/// The difficulty a hash found on `job_id` must reach to go to the pool:
+/// the higher of the pool difficulty when that job's notify came and now
+/// ([`warpaxe_stratum::job::share_floor`]). A job not on record (an
+/// earlier session's) goes by the current one. Reads without cloning the
+/// state: the miner asks for every nonce.
+pub fn share_difficulty(job_id: &str) -> f64 {
+    let now = STATE.lock().unwrap().as_ref().map_or(0.0, |s| s.difficulty);
+    let at_job = SESSION_JOBS
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(id, _)| id == job_id)
+        .map(|(_, d)| *d);
+    warpaxe_stratum::job::share_floor(at_job, now)
 }
 
 /// Queue a share. Silently dropped when no session is up.
@@ -374,7 +401,7 @@ pub fn submit(job: &Job, ntime: u32, nonce: u32, version_bits: u32, block: bool)
     // A block candidate always goes out: a pool that kept the job (same
     // extranonce1 after a quick reconnect) may still take it, and a
     // stale reject costs nothing next to a block lost.
-    if !block && !SESSION_JOBS.lock().unwrap().contains(&job.job_id) {
+    if !block && !SESSION_JOBS.lock().unwrap().iter().any(|(id, _)| *id == job.job_id) {
         let n = OLD_SESSION_SHARES.fetch_add(1, Ordering::Relaxed) + 1;
         log::info!(
             "stratum: share for job {} from an earlier session dropped, not sent ({n} so far)",

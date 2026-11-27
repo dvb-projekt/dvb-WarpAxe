@@ -250,6 +250,23 @@ impl Job {
     }
 }
 
+/// The share difficulty a found hash must reach to be sent: the pool's
+/// difficulty when the job came (`at_job`, `None` for a job not on
+/// record) or now, whichever is higher.
+///
+/// Pools differ in which one they judge a share on after a change.
+/// ckpool (and Bassin on it) keeps the difficulty a job was sent with:
+/// after a drop, a share for an older job that meets only the new, lower
+/// difficulty comes back "difficulty-too-low" (field report 2026-11-27,
+/// Sv1 and Sv2, three rejects within 20 s of 7402 -> 3511). Other pools
+/// apply a change at once, so after a rise a share for an older job must
+/// meet the new one. The higher of the two is never rejected by either;
+/// the cost is the few older-job shares after a rise that a ckpool would
+/// still have taken. ESP-Miner keeps the job's difficulty only.
+pub fn share_floor(at_job: Option<f64>, now: f64) -> f64 {
+    at_job.map_or(now, |d| d.max(now))
+}
+
 /// Difficulty of a header hash (natural byte order), as pools count it:
 /// `diff1_target / hash`, computed with the hash's leading 64 bits.
 pub fn hash_difficulty(hash: &[u8; 32]) -> f64 {
@@ -273,6 +290,29 @@ pub fn hash_difficulty(hash: &[u8; 32]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn share_floor_after_a_drop_keeps_the_jobs_difficulty() {
+        // The field case: job sent at 7402, the pool drops to 3511; a
+        // share of 5000 for that job is what ckpool rejected.
+        let floor = share_floor(Some(7402.0), 3511.0);
+        assert_eq!(floor, 7402.0);
+        assert!(5000.0 < floor);
+        // A job sent after the drop goes by the new difficulty.
+        assert_eq!(share_floor(Some(3511.0), 3511.0), 3511.0);
+    }
+
+    #[test]
+    fn share_floor_after_a_rise_takes_the_new_difficulty() {
+        assert_eq!(share_floor(Some(1666.0), 3482.0), 3482.0);
+    }
+
+    #[test]
+    fn share_floor_without_a_record_is_the_current_difficulty() {
+        assert_eq!(share_floor(None, 42.0), 42.0);
+        // Below 1 stays below 1 (the CPU miner's tiny difficulties).
+        assert_eq!(share_floor(Some(0.001), 0.002), 0.002);
+    }
 
     #[test]
     fn session_refuses_extranonce2_sizes_out_of_range() {

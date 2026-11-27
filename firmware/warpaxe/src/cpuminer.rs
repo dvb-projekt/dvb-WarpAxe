@@ -666,11 +666,10 @@ fn found(job: &CpuJob, nonce: u32, hash: [u8; 32], from_hw: bool) {
         }
     }
     let st = stratum::state();
-    let want = if st.difficulty > 0.0 {
-        st.difficulty
-    } else {
-        1.0
-    };
+    // The higher of the pool difficulty when this job came and now
+    // (stratum::share_difficulty).
+    let floor = stratum::share_difficulty(&job.job.job_id);
+    let want = if floor > 0.0 { floor } else { 1.0 };
     let header = job.job.header(job.job.version, nonce);
     let hex: String = header.iter().map(|b| format!("{b:02x}")).collect();
     miner::update_state(|s| {
