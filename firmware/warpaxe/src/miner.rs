@@ -972,7 +972,10 @@ fn run(mut uart: ChipUart) {
                         worth.set(chain.difficulty(), now);
                         let chip_diff = f64::from(worth.mask());
                         hashes += worth.hashes(diff, now);
-                        let want = stratum::state().difficulty.max(1.0);
+                        // The higher of the pool difficulty when this job
+                        // came and now: a ckpool judges an older job's
+                        // share on the former (stratum::share_difficulty).
+                        let want = stratum::share_difficulty(&job.job_id).max(1.0);
                         let below_ticket = diff < chip_diff;
                         update(|s| {
                             s.nonces += 1;
@@ -984,14 +987,16 @@ fn run(mut uart: ChipUart) {
                         });
                         // The share first: what follows may write to flash
                         // (a new best difficulty, a block's record), and a
-                        // block's share must not wait for that.
-                        if diff >= want {
+                        // block's share must not wait for that. A block
+                        // goes out even below the share difficulty (a
+                        // test network under a high pool difficulty).
+                        let block = block::meets_target(&hash, job.nbits);
+                        if diff >= want || block {
                             // How old the stratum job is at submit time, in
                             // notifies and seconds: a pool keeps only a few
                             // recent jobs, older ones come back "stale".
                             let age_n = stratum::state().jobs_received.saturating_sub(*job_seq);
                             let age_s = diag::uptime_s().saturating_sub(*job_t);
-                            let block = block::meets_target(&hash, job.nbits);
                             if stratum::submit(job, f.ntime, f.nonce, f.version ^ job.version, block) {
                                 update(|s| {
                                     s.shares_sent += 1;
