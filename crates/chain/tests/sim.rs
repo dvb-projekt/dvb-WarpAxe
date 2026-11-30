@@ -476,6 +476,8 @@ fn bm1373_enumerates_with_short_replies_stride_16_and_attributes_nonces() {
     for i in 0..4u8 {
         let n = b.count(|e| matches!(e, Event::Nonce(f) if f.chip == i));
         assert!(n > 50, "chip {i} yielded only {n} nonces in 10 s");
+        let own = u64::from(b.uart.sim.chips()[usize::from(i)].stats().nonces);
+        assert_eq!(n as u64, own, "chip {i}: credited {n}, found {own}");
     }
 }
 
@@ -523,9 +525,9 @@ fn bm1373_esp_init_moves_to_3_mbaud_in_the_list_and_hashes() {
 /// 0 and 16, both told the domain-end IO strength, the UART at 3 MBaud
 /// from the middle of the list with nothing lost, the fixed hash counting
 /// number and the enabled mask on both after the ramp, then nonces from
-/// each chip, attributed to it (the simulator stamps ESP-Miner's address
-/// bits, `index × 256 / chips`: bit 24 for chip 1, the open question the
-/// device answers). Driver and simulator read the same reference.
+/// each chip, attributed to it (the simulator stamps each chip's address
+/// in nonce bits 22..16, bit 20 for chip 1, with random core bits 24..23
+/// above it). Driver and simulator read the same reference.
 #[test]
 fn two_bm1373_under_esp_init_enumerate_at_3_mbaud_and_both_hash() {
     let config = Config {
@@ -568,6 +570,10 @@ fn two_bm1373_under_esp_init_enumerate_at_3_mbaud_and_both_hash() {
     for i in 0..2u8 {
         let n = b.count(|e| matches!(e, Event::Nonce(f) if f.chip == i));
         assert!(n > 30, "chip {i} yielded only {n} nonces in 10 s");
+        // Each chip credited with exactly its own nonces, though half
+        // of them carry bit 24 (a core bit on the BM1373).
+        let own = u64::from(b.uart.sim.chips()[usize::from(i)].stats().nonces);
+        assert_eq!(n as u64, own, "chip {i}: credited {n}, found {own}");
     }
     assert_eq!(b.count(|e| matches!(e, Event::ChipSilent { .. })), 0);
 }
@@ -608,6 +614,8 @@ fn two_bm1373_under_esp_init_at_1_mbaud_switch_after_the_ramp_and_hash() {
     for i in 0..2u8 {
         let n = b.count(|e| matches!(e, Event::Nonce(f) if f.chip == i));
         assert!(n > 30, "chip {i}: {n}");
+        let own = u64::from(b.uart.sim.chips()[usize::from(i)].stats().nonces);
+        assert_eq!(n as u64, own, "chip {i}: credited {n}, found {own}");
     }
 }
 

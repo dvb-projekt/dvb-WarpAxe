@@ -33,7 +33,7 @@
 //! like its BM1373). Never run on hardware under WarpAxe: the profile
 //! follows the references until a board has shown otherwise.
 
-use super::{ChipProfile, Hcn, InitStep};
+use super::{ChipProfile, Hcn, InitStep, NonceAddress};
 use crate::pll::PllSpec;
 use crate::regs::{reg, FAST_UART_1M, FAST_UART_1M_BAUD};
 
@@ -187,6 +187,7 @@ pub const BM1368: ChipProfile = ChipProfile {
     host_midstates: 0,
     chip_id_alias: 0,
     address_stride: 0,
+    nonce_address: NonceAddress::High8,
     command_address_shift: 0,
     // `BM1368_set_nonce_space()`: the BM1370 formula without its erratum.
     hcn: Hcn::Computed { errata: 0 },

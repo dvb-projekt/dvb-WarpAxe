@@ -276,9 +276,9 @@ pub struct Profile {
     /// chip silent and restart a healthy chain every hour. Flip to
     /// `true` once the per-chip nonce counts on the device agree with
     /// the hash counters. The Naja Duo was such a board from its first
-    /// run until 2026-11-27 (ESP-Miner reads bit 24 of the nonce, NerdOS
-    /// bits 24–25, nobody had run two BM1373 under either; see its
-    /// profile for what the device answered); the NerdQAxe+ still is.
+    /// run until 2026-11-27 (two BM1373; the chip is nonce bit 20 there,
+    /// not bit 24 as ESP-Miner read it then; see its profile); the
+    /// NerdQAxe+ still is.
     pub silent_chip_restart: bool,
 }
 
@@ -796,14 +796,18 @@ pub const BITAXE_NAJA_DUO: Profile = Profile {
     // ESP-Miner issue #2102), ESP-Miner's 6725 was 2.5 % low.
     small_cores: 0,
     // Armed 2026-11-27, report-only from the first run (v0.1.44) until
-    // then. On our bench board (v0.1.50, 3.5 h) the nonces' address bits
-    // fell cleanly into the two halves: 1600 nonces below 128, every one
-    // credited to chip 0, and 1672 from 128 up, every one to chip 1,
-    // none anywhere else (values 0, 1, 8, 9, 64, 65, 72, 73 and the same
-    // + 128). Bit 24 is the chip, as ESP-Miner reads it. The fleet
-    // watches never showed a silent chip on the board in between. The
-    // restart for a silent chip is host-tested only on this board: a
-    // silent chip cannot be provoked on demand.
+    // then. The check that armed it was circular: it counted where the
+    // firmware credited the nonces (bit 24, as ESP-Miner then read it),
+    // and bit 24 is core bit 7 on the BM1373, set in half of every
+    // chip's nonces. The values seen (0, 1, 8, 9, 64, 65, 72, 73 and
+    // the same + 128) already showed the real chip bit: 8, nonce bit 20,
+    // address 16 (`NonceAddress::Low7`, fixed 2026-11-30; on the bench
+    // board bits 20 and 24 were each set in half of 5793 nonces,
+    // independently). Until that fix each chip was credited with half of
+    // both, so a silent chip could not show; no false restart either.
+    // The fleet watches never showed a silent chip on the board. The
+    // restart is host-tested only on this board: a silent chip cannot be
+    // provoked on demand.
     silent_chip_restart: true,
     ..BITAXE_GAMMA
 };
@@ -1371,6 +1375,10 @@ pub const Q1373: Profile = Profile {
     // no HAT when the TMP451 mux is fitted); not part of WarpAxe's first
     // Ethernet round, which covers the boards that have run here.
     ethernet: None,
+    // Report-only until it has run here: four BM1373, chip in nonce
+    // bits 21..20 (`NonceAddress::Low7`), never seen on a device; the
+    // NerdQAxe++'s `true` came along by inheritance.
+    silent_chip_restart: false,
     ..NERDQAXE_PLUSPLUS
 };
 
@@ -1642,10 +1650,11 @@ mod tests {
                 continue;
             }
             assert_eq!(p.small_cores, 0, "{}", p.name);
-            // The NerdQAxe+ (never run, BM1368) only reports too.
+            // The NerdQAxe+ (never run, BM1368) and the Q1373 (never
+            // run, four BM1373) only report too.
             assert_eq!(
                 p.silent_chip_restart,
-                p.name != NERDQAXE_PLUS.name,
+                p.name != NERDQAXE_PLUS.name && p.name != Q1373.name,
                 "{}",
                 p.name
             );
@@ -2108,6 +2117,7 @@ mod tests {
         assert_eq!(NERDQAXE_PLUS.asic, Asic::Bm1368);
         // Never run: report only.
         const { assert!(!NERDQAXE_PLUS.silent_chip_restart) };
+        const { assert!(!Q1373.silent_chip_restart) };
         assert_eq!(NERDQAXE_PLUS.tps53647().unwrap().phases, 2);
         assert_eq!(NERDQAXE_PLUS.thermal, Thermal::Tmp1075Emc2302);
         assert!(ALL

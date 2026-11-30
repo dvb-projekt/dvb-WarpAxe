@@ -25,7 +25,7 @@
 //! rate on 0x10 with every configuration register reading the same as
 //! on a healthy chip (2026-10-09, `docs/04-Octaxe-Warm-Reboot-Latch.md`).
 
-use super::{ChipProfile, Hcn, InitStep};
+use super::{ChipProfile, Hcn, InitStep, NonceAddress};
 use crate::pll::PllSpec;
 use crate::regs::{reg, FAST_UART_1M, FAST_UART_1M_BAUD};
 
@@ -240,6 +240,7 @@ pub const BM1370: ChipProfile = ChipProfile {
     host_midstates: 0,
     chip_id_alias: 0,
     address_stride: 0,
+    nonce_address: NonceAddress::High8,
     command_address_shift: 0,
     hcn: Hcn::Computed { errata: 2 * 134 },
     cores: 128,

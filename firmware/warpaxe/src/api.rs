@@ -1206,16 +1206,26 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
                 Some(h) => json!({"chip": c, "uptime": diag::uptime_s(), "nonces": h.nonces, "cores": h.cores, "smallCores": h.small_cores}),
                 None => return reply_json(req, 404, &json!({"error": "no such chip"})),
             },
-            // The whole chain, with the nonces' address bits for the
-            // two-chip attribution question (bit 24: ESP-Miner; 24–25:
-            // NerdOS): each value seen and its count, the chip the
-            // firmware credited it to (`256 / chips` per chip).
+            // The whole chain, with the nonces' bits 24..17 for the
+            // attribution question: each value seen and its count, the
+            // chip the firmware credits it to (bits ÷ `256 / chips`; on
+            // the BM1373 the address in bits 22..16 ÷ the stride, see
+            // `NonceAddress`). `addressInterval` is that divisor.
             None => {
                 let chips = miner::state().chips.max(1);
-                let interval = (256 / u32::from(chips)).max(1);
+                let profile = board::chip();
+                let interval = match profile.nonce_address {
+                    warpaxe_core::chip::NonceAddress::High8 => (256 / u32::from(chips)).max(1),
+                    warpaxe_core::chip::NonceAddress::Low7 => {
+                        u32::from(profile.address_interval(chips)).max(1)
+                    }
+                };
                 let bits: Vec<serde_json::Value> = miner::address_bits()
                     .into_iter()
-                    .map(|(b, n)| json!({"bits": b, "count": n, "chip": u32::from(b) / interval}))
+                    .map(|(b, n)| {
+                        let chip = profile.chip_index_from_nonce(chips, u32::from(b) << 17);
+                        json!({"bits": b, "count": n, "chip": chip})
+                    })
                     .collect();
                 json!({"uptime": diag::uptime_s(), "chips": all, "addressBits": bits, "addressInterval": interval})
             }

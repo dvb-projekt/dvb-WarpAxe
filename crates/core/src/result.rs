@@ -10,7 +10,9 @@
 //! The nonce is used two ways at once. Read little-endian it is the
 //! nonce the pool wants (`0x0a4c049b` for wire bytes `9b 04 4c 0a`).
 //! Read big-endian, bits 24..17 carry the address of the chip that
-//! found it and bits 31..25 the core — the chip stamps its identity into
+//! found it and bits 31..25 the core (the BM1373 differs: a 9-bit core
+//! in 31..23, the address in 22..16, [`crate::chip::NonceAddress`]) —
+//! the chip stamps its identity into
 //! the nonce space it was given, which is also why the driver splits the
 //! nonce space by chip count. The `id` byte carries the job id in its
 //! high nibble (shifted, so `(id & 0xF0) >> 1` recovers a multiple of
@@ -49,10 +51,14 @@ pub struct JobResult {
     pub job_id: u8,
     /// The nonce, little-endian from the wire — what goes to the pool.
     pub nonce: u32,
-    /// Raw chain address of the chip that found it (bits 24..17 of the
-    /// big-endian nonce). Divide by the address interval for an index.
+    /// Bits 24..17 of the big-endian nonce: the chip's address on the
+    /// BM1366/68/70/97. Not on the BM1373, whose address sits in bits
+    /// 22..16 ([`crate::chip::NonceAddress`]); the chip index comes from
+    /// [`crate::chip::ChipProfile::chip_index_from_nonce`].
     pub asic_address: u8,
     /// Core within the chip (bits 31..25 of the big-endian nonce), 0..128.
+    /// On the BM1373 these are only core bits 6..0 of a 9-bit id (bits
+    /// 24..23 hold 7 and 8): four of its cores share one value here.
     pub core_id: u8,
     /// Small core within the core (low nibble of the id byte), 0..16.
     pub small_core_id: u8,
@@ -98,6 +104,12 @@ impl JobResult {
             version_bits: 0,
             midstate_num: p[5] & 0x03,
         }
+    }
+
+    /// The nonce read big-endian, as the chip's fields sit in it: what
+    /// [`crate::chip::ChipProfile::chip_index_from_nonce`] takes.
+    pub const fn nonce_be(&self) -> u32 {
+        self.nonce.swap_bytes()
     }
 
     /// The header version that produced this nonce, given the job's base

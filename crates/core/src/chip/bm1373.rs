@@ -24,7 +24,7 @@
 //! across the Naja Duo's level shifters. Which board gets which is the
 //! firmware's `board::chip()`.
 
-use super::{ChipProfile, Hcn, InitStep};
+use super::{ChipProfile, Hcn, InitStep, NonceAddress};
 use crate::pll::PllSpec;
 use crate::regs::{reg, FAST_UART_1M, FAST_UART_1M_BAUD, FAST_UART_3M, FAST_UART_3M_BAUD};
 
@@ -111,6 +111,7 @@ pub const BM1373: ChipProfile = ChipProfile {
     host_midstates: 0,
     chip_id_alias: 0x1373,
     address_stride: 16,
+    nonce_address: NonceAddress::Low7,
     // Not the references' 2: see `ChipProfile::command_address_shift`.
     command_address_shift: 0,
     // ESP-Miner: "the generic BM13xx nonce-space calculation makes
@@ -553,11 +554,71 @@ mod tests {
         assert_eq!(BM1373.chip_index(4, 48), Some(3));
         assert_eq!(BM1373.chip_index(4, 64), None);
         assert_eq!(BM1373.chip_index(4, 8), None);
-        // Nonce address bits: 256/4 = 64 per chip, low bits free.
-        assert_eq!(BM1373.chip_index_from_nonce(4, 0x00), Some(0));
-        assert_eq!(BM1373.chip_index_from_nonce(4, 0x3F), Some(0));
-        assert_eq!(BM1373.chip_index_from_nonce(4, 0xC1), Some(3));
-        assert_eq!(BM1373.chip_index_from_nonce(1, 0xFF), Some(0));
+    }
+
+    /// The chip's address A[6:0] sits in nonce bits 22..16, below the
+    /// 9-bit core id in 31..23: on a two-chip board at 0 and 16, chip 1
+    /// sets bit 20, and bit 24 (core bit 7) says nothing about the chip
+    /// (ESP-Miner issue #2102, PR #2113). Until 2026-11-30 this firmware
+    /// read bit 24 as the chip and credited each chip with half of both.
+    #[test]
+    fn the_chip_is_in_nonce_bits_22_to_16_not_bit_24() {
+        for p in [&BM1373, &BM1373_ESP, &BM1373_ESP_1M] {
+            assert_eq!(p.nonce_address, NonceAddress::Low7, "{}", p.init_source);
+            // Low7 divides by the stride; without one, 256 / chips
+            // would put every nonce on chip 0.
+            assert_eq!(p.address_stride, 16, "{}", p.init_source);
+        }
+        assert_eq!(BM1373.chip_index_from_nonce(2, 0), Some(0));
+        assert_eq!(BM1373.chip_index_from_nonce(2, 1 << 20), Some(1));
+        assert_eq!(BM1373.chip_index_from_nonce(2, 1 << 24), Some(0));
+        assert_eq!(BM1373.chip_index_from_nonce(2, 1 << 23), Some(0));
+        // Core bits above, the chip's own low address bits below.
+        let all_but_chip = 0xFF80_0000 | (0xF << 16) | 0xFFFF;
+        assert_eq!(BM1373.chip_index_from_nonce(2, all_but_chip), Some(0));
+        assert_eq!(
+            BM1373.chip_index_from_nonce(2, all_but_chip | (1 << 20)),
+            Some(1)
+        );
+        // Four chips at 0, 16, 32, 48: bits 21..20.
+        assert_eq!(BM1373.chip_index_from_nonce(4, 3 << 20), Some(3));
+        assert_eq!(BM1373.chip_index_from_nonce(4, 1 << 22), None);
+        assert_eq!(BM1373.chip_index_from_nonce(1, 0xFFFF_FFFF), Some(0));
+        for chips in [2u8, 4, 8] {
+            for i in 0..chips {
+                let bits = BM1373.nonce_address_bits(chips, i);
+                assert_eq!(bits, i * 8, "{chips} chips, chip {i}");
+                let nonce = u32::from(bits) << 17;
+                assert_eq!(
+                    BM1373.chip_index_from_nonce(chips, nonce),
+                    Some(usize::from(i))
+                );
+                // Core bits 7 and 8 set: still the same chip.
+                assert_eq!(
+                    BM1373.chip_index_from_nonce(chips, nonce | (3 << 23)),
+                    Some(usize::from(i))
+                );
+            }
+        }
+    }
+
+    /// The other chips keep bits 24..17 divided by `256 / chips`.
+    #[test]
+    fn the_bm1370_keeps_the_chip_in_bits_24_to_17() {
+        use crate::chip::bm1370::BM1370;
+        assert_eq!(BM1370.nonce_address, NonceAddress::High8);
+        assert_eq!(BM1370.chip_index_from_nonce(2, 1 << 24), Some(1));
+        assert_eq!(BM1370.chip_index_from_nonce(2, 1 << 20), Some(0));
+        assert_eq!(BM1370.chip_index_from_nonce(4, 0xC1 << 17), Some(3));
+        assert_eq!(BM1370.chip_index_from_nonce(4, 0x3F << 17), Some(0));
+        for i in 0..8u8 {
+            let nonce = u32::from(BM1370.nonce_address_bits(8, i)) << 17;
+            assert_eq!(BM1370.chip_index_from_nonce(8, nonce), Some(usize::from(i)));
+        }
+    }
+
+    #[test]
+    fn chip_ids_are_recognised() {
         assert!(BM1373.is_chip_id(0x1372));
         assert!(BM1373.is_chip_id(0x1373));
         assert!(!BM1373.is_chip_id(0x1370));
