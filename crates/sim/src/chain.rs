@@ -35,7 +35,7 @@ impl SimChain {
             chips: (0..n)
                 .map(|i| {
                     let mut c = SimChip::new(profile, seed, i);
-                    c.set_nonce_address(i.wrapping_mul((256 / u16::from(n.max(1))) as u8));
+                    c.set_nonce_address(profile.nonce_address_bits(n, i));
                     c
                 })
                 .collect(),

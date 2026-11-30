@@ -15,7 +15,7 @@
 //! time advanced, faults injected). Time is the caller's: nothing here
 //! reads a clock.
 
-use warpaxe_core::chip::ChipProfile;
+use warpaxe_core::chip::{ChipProfile, NonceAddress};
 use warpaxe_core::frame::{
     encode_response, encode_short_response, Group, Header, Op, FLAG_JOB, RESPONSE_LEN,
     SHORT_RESPONSE_LEN,
@@ -96,11 +96,10 @@ pub struct SimChip {
 }
 
 impl SimChip {
-    /// A chip fresh from reset. `index` seeds a distinct random stream
-    /// per chip so two chips on one chain do not move in lockstep.
-    /// The eight address bits this chip puts into its nonces: its index
-    /// times `256 / chips`, set by the chain (the reference divides the
-    /// bits by that interval; the chain address itself may differ).
+    /// The nonce bits 24..17 this chip stamps into its nonces, set by
+    /// the chain from [`ChipProfile::nonce_address_bits`]: its index
+    /// times `256 / chips`, or on the BM1373 its address A\[6:1\] in
+    /// bits 22..17 (bits 24..23 are core bits there, random per nonce).
     pub fn set_nonce_address(&mut self, bits: u8) {
         self.nonce_address = bits;
     }
@@ -546,7 +545,15 @@ impl SimChip {
             } else {
                 let small = self.rng.below(16) as u8;
                 let vbits = (self.rng.next_u32() as u16) & mask16;
-                payload = job_result_payload(job_id, low17, self.nonce_address, core, small, vbits);
+                // BM1373: bits 24..23 are core bits 7 and 8, above the
+                // address; random, so they cannot pass for the chip.
+                let address = match self.profile.nonce_address {
+                    NonceAddress::High8 => self.nonce_address,
+                    NonceAddress::Low7 => {
+                        self.nonce_address | (((self.rng.next_u32() & 0x3) as u8) << 6)
+                    }
+                };
+                payload = job_result_payload(job_id, low17, address, core, small, vbits);
             }
         }
         self.stats.nonces += 1;

@@ -454,3 +454,33 @@ itself. The policy is host-tested; a silent chip cannot be provoked on
 demand, so the first real one on this board is its device test. The
 NerdQAxe+ stays report-only until it has run (docs/21).
 
+
+## Bit 24 is a core bit; the chip is bit 20 (2026-11-30)
+
+The section above answered the wrong question. It counted where the
+firmware credited the nonces, and the firmware credited them by bit
+24, so the two halves could only come out clean. In ESP-Miner issue
+#2102 the BM1373's nonce layout was worked out: a 9-bit core id in
+bits 31..23 (core bit 7 = bit 24, core bit 8 = bit 23) and the chip's
+7-bit address A\[6:0\] directly below it in bits 22..16 (ESP-Miner PR
+#2113, `bm1373_extract_nonce_addr`). Two things confirmed it here:
+
+- On the NerdAxe Gaia (one chip, address 0), counting nonces per core
+  with bit 20 as core bit 7 found bit 20 never set, and only 216 of
+  432 core ids. Every id was really two cores: c and c+128.
+- On our bench Naja Duo, 5793 nonces had bit 20 set in 49.9 % and bit
+  24 in 49.4 %, independently of each other (each of the four
+  combinations about a quarter). Chip 1 sits at address 16 = A\[4\] =
+  bit 20. The values in the table above (8, 9, 72, 73) showed it all
+  along.
+
+So until this fix each chip of a Naja Duo was credited with half of
+both chips' nonces: per-chip nonce counts and rates were a 50/50 mix,
+and a silent chip could not show (its partner's nonces kept both
+counts going); a false restart could not happen either. The hash
+counters, read by broadcast with the chip's address in the reply, were
+never affected. `ChipProfile::nonce_address` now tells the layouts
+apart: `High8` (bits 24..17 ÷ `256 / chips`, BM1366/68/70/97) and
+`Low7` (bits 22..16 ÷ the stride of 16, BM1373). A single chip takes
+every nonce as before. The simulator stamps the BM1373's address the
+same way, with random core bits 24..23 above it.

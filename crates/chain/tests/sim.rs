@@ -523,9 +523,9 @@ fn bm1373_esp_init_moves_to_3_mbaud_in_the_list_and_hashes() {
 /// 0 and 16, both told the domain-end IO strength, the UART at 3 MBaud
 /// from the middle of the list with nothing lost, the fixed hash counting
 /// number and the enabled mask on both after the ramp, then nonces from
-/// each chip, attributed to it (the simulator stamps ESP-Miner's address
-/// bits, `index × 256 / chips`: bit 24 for chip 1, the open question the
-/// device answers). Driver and simulator read the same reference.
+/// each chip, attributed to it (the simulator stamps each chip's address
+/// in nonce bits 22..16, bit 20 for chip 1, with random core bits 24..23
+/// above it). Driver and simulator read the same reference.
 #[test]
 fn two_bm1373_under_esp_init_enumerate_at_3_mbaud_and_both_hash() {
     let config = Config {

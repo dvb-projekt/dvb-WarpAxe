@@ -501,12 +501,12 @@ pub fn core_hist() -> Vec<CoreHist> {
     CORES.lock().unwrap().clone()
 }
 
-/// How often each value of the nonce's eight address bits (bits 17–24,
-/// `(nonce >> 17) & 0xFF`) was seen since the chain started: what the
-/// chip attribution divides by `256 / chips` (ESP-Miner; NerdOS reads
-/// bits 24–25 instead). On a two-chip board the values should fall into
-/// two halves, 0–127 for chip 0 and 128–255 for chip 1, each about half
-/// of all nonces; anything else is the attribution question answered.
+/// How often each value of the nonce's bits 24..17 (`(nonce >> 17) &
+/// 0xFF`) was seen since the chain started. On the BM1366/68/70 these
+/// are the chip's address, divided by `256 / chips`; on the BM1373 bits
+/// 24..23 are core bits and the address sits in bits 22..16 (chip 1 of
+/// two sets bit 20, value 8 here; `NonceAddress`). Either way, each
+/// chip's share should match its hash counters.
 static NONCE_ADDRESS_BITS: Mutex<[u32; 256]> = Mutex::new([0; 256]);
 
 fn address_seen(nonce: u32) {

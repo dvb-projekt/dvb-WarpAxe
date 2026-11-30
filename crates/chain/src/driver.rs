@@ -1355,7 +1355,7 @@ impl Chain {
     fn on_nonce(&mut self, r: JobResult, now_us: u64, on_event: &mut dyn FnMut(Event)) {
         let Some(chip) = self
             .profile
-            .chip_index_from_nonce(self.chip_count, r.asic_address)
+            .chip_index_from_nonce(self.chip_count, r.nonce_be())
         else {
             self.stats.unknown_chip += 1;
             on_event(Event::UnknownChip {
