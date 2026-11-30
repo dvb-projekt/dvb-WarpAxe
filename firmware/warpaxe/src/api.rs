@@ -1210,11 +1210,16 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             // attribution question: each value seen and its count, the
             // chip the firmware credits it to (bits ÷ `256 / chips`; on
             // the BM1373 the address in bits 22..16 ÷ the stride, see
-            // `NonceAddress`). `addressInterval` stays `256 / chips`.
+            // `NonceAddress`). `addressInterval` is that divisor.
             None => {
                 let chips = miner::state().chips.max(1);
-                let interval = (256 / u32::from(chips)).max(1);
                 let profile = board::chip();
+                let interval = match profile.nonce_address {
+                    warpaxe_core::chip::NonceAddress::High8 => (256 / u32::from(chips)).max(1),
+                    warpaxe_core::chip::NonceAddress::Low7 => {
+                        u32::from(profile.address_interval(chips)).max(1)
+                    }
+                };
                 let bits: Vec<serde_json::Value> = miner::address_bits()
                     .into_iter()
                     .map(|(b, n)| {

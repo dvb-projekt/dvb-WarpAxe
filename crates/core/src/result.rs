@@ -57,6 +57,8 @@ pub struct JobResult {
     /// [`crate::chip::ChipProfile::chip_index_from_nonce`].
     pub asic_address: u8,
     /// Core within the chip (bits 31..25 of the big-endian nonce), 0..128.
+    /// On the BM1373 these are only core bits 6..0 of a 9-bit id (bits
+    /// 24..23 hold 7 and 8): four of its cores share one value here.
     pub core_id: u8,
     /// Small core within the core (low nibble of the id byte), 0..16.
     pub small_core_id: u8,

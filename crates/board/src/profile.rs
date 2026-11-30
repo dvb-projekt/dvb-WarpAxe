@@ -1375,6 +1375,10 @@ pub const Q1373: Profile = Profile {
     // no HAT when the TMP451 mux is fitted); not part of WarpAxe's first
     // Ethernet round, which covers the boards that have run here.
     ethernet: None,
+    // Report-only until it has run here: four BM1373, chip in nonce
+    // bits 21..20 (`NonceAddress::Low7`), never seen on a device; the
+    // NerdQAxe++'s `true` came along by inheritance.
+    silent_chip_restart: false,
     ..NERDQAXE_PLUSPLUS
 };
 
@@ -1646,10 +1650,11 @@ mod tests {
                 continue;
             }
             assert_eq!(p.small_cores, 0, "{}", p.name);
-            // The NerdQAxe+ (never run, BM1368) only reports too.
+            // The NerdQAxe+ (never run, BM1368) and the Q1373 (never
+            // run, four BM1373) only report too.
             assert_eq!(
                 p.silent_chip_restart,
-                p.name != NERDQAXE_PLUS.name,
+                p.name != NERDQAXE_PLUS.name && p.name != Q1373.name,
                 "{}",
                 p.name
             );
@@ -2112,6 +2117,7 @@ mod tests {
         assert_eq!(NERDQAXE_PLUS.asic, Asic::Bm1368);
         // Never run: report only.
         const { assert!(!NERDQAXE_PLUS.silent_chip_restart) };
+        const { assert!(!Q1373.silent_chip_restart) };
         assert_eq!(NERDQAXE_PLUS.tps53647().unwrap().phases, 2);
         assert_eq!(NERDQAXE_PLUS.thermal, Thermal::Tmp1075Emc2302);
         assert!(ALL

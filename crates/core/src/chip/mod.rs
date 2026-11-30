@@ -108,11 +108,14 @@ pub enum NonceAddress {
     High8,
     /// The 7-bit address A\[6:0\] in bits 22..16, directly below a
     /// 9-bit core id in bits 31..23 (BM1373): bit 24 is core bit 7, not
-    /// the chip. Chip 1 of a two-chip chain at address 16 sets bit 20.
-    /// ESP-Miner read bit 24 as address bit 4 until 2026-11-30
-    /// (`bm1373_extract_nonce_addr`, ESP-Miner issue #2102 and PR
-    /// #2113); a two-chip board's nonces had bits 20 and 24 each set in
-    /// half of them, independently of each other.
+    /// the chip. Core bits as ESP-Miner reassembles them: 6..0 from
+    /// nonce bits 31..25, 7 from bit 24, 8 from bit 23. Chip 1 of a
+    /// two-chip chain at address 16 sets bit 20. ESP-Miner master reads
+    /// bit 24 as address bit 4; its PR #2113 (open on 2026-11-30)
+    /// changes `bm1373_extract_nonce_addr` to bits 22..16 (issue #2102).
+    /// A two-chip board's nonces had bits 20 and 24 each set in half of
+    /// them, independently of each other. Needs a nonzero
+    /// `address_stride`.
     Low7,
 }
 

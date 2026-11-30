@@ -563,8 +563,12 @@ mod tests {
     /// read bit 24 as the chip and credited each chip with half of both.
     #[test]
     fn the_chip_is_in_nonce_bits_22_to_16_not_bit_24() {
-        assert_eq!(BM1373.nonce_address, NonceAddress::Low7);
-        assert_eq!(BM1373_ESP.nonce_address, NonceAddress::Low7);
+        for p in [&BM1373, &BM1373_ESP, &BM1373_ESP_1M] {
+            assert_eq!(p.nonce_address, NonceAddress::Low7, "{}", p.init_source);
+            // Low7 divides by the stride; without one, 256 / chips
+            // would put every nonce on chip 0.
+            assert_eq!(p.address_stride, 16, "{}", p.init_source);
+        }
         assert_eq!(BM1373.chip_index_from_nonce(2, 0), Some(0));
         assert_eq!(BM1373.chip_index_from_nonce(2, 1 << 20), Some(1));
         assert_eq!(BM1373.chip_index_from_nonce(2, 1 << 24), Some(0));
