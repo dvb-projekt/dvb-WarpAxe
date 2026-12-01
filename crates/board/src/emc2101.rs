@@ -227,12 +227,15 @@ impl<I: I2c> Emc2101<I> {
     /// = fan setting / (2 · PWM_F), and at the power-up 0x17 that is 100 %
     /// from step 46. Mapped onto 0–63 instead, the fan ran up to 1.37×
     /// the duty shown and saturated from 73 % (the same defect as
-    /// ESP-Miner issue #1927 for the EMC2101).
+    /// ESP-Miner issue #1927 for the EMC2101). A failed read of it falls
+    /// back to the power-up 0x17 instead of failing the init: one bus
+    /// hiccup there must not leave the board without its fan chip.
     fn init_ctf(&mut self, mut bus: I) -> Result<(), Error<I::Error>> {
         bus.write(ADDR, &[REG_CONFIG, CONFIG]).map_err(Error::Bus)?;
         bus.write(ADDR, &[REG_FAN_CONFIG, FAN_CONFIG])
             .map_err(Error::Bus)?;
-        let full = ctf_fan_full_scale(Self::ctf_read(&mut bus, REG_PWM_F)?);
+        let pwm_f = Self::ctf_read(&mut bus, REG_PWM_F).unwrap_or(PWM_F_POWER_ON);
+        let full = ctf_fan_full_scale(pwm_f);
         self.state = State::Ctf(bus, full);
         Ok(())
     }
@@ -446,6 +449,24 @@ mod tests {
         assert_eq!(ctf_fan_full_scale(0x01), 2);
         assert_eq!(ctf_fan_full_scale(0x00), 63);
         assert_eq!(ctf_fan_full_scale(0xF7), 46);
+    }
+
+    /// A PWM_F read the part does not acknowledge: the init still
+    /// succeeds and the fan maps onto the power-up full scale, 46.
+    #[test]
+    fn a_failed_pwm_f_read_keeps_the_power_up_scale() {
+        let script = vec![
+            get(0xFE, 0x41),
+            get(0xFF, 0x59),
+            put(0x03, 0x04),
+            put(0x4A, 0x23),
+            Tx::Nack(ADDR, vec![0x4D]),
+            put(0x4C, 46),
+        ];
+        let mut s = Emc2101::new(Bus::new(script), Config::BM1370_DIODE);
+        s.init().unwrap();
+        assert!(s.is_ctf2301b());
+        s.set_fan_percent(100).unwrap();
     }
 
     /// Neither an EMC2101 nor a CTF2301B: nothing written.
