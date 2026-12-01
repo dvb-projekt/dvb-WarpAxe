@@ -648,7 +648,9 @@ fn fan_chip_gone(chip: &str, e: String) {
 
 /// A thermal chip's init, tried three times 100 ms apart before it
 /// counts as missing (`fan_chip_gone` keeps the chips off until a
-/// restart: one bus hiccup at boot must not).
+/// restart: one bus hiccup at boot must not). An `Emc2101` runs its init
+/// only once (a failed one leaves it `WrongDevice` for good), so its
+/// callers build a fresh driver inside `f` on every try.
 fn retry_init<E>(mut f: impl FnMut() -> Result<(), E>) -> Result<(), E> {
     let mut last = f();
     for _ in 1..3 {
@@ -2098,12 +2100,18 @@ fn start_nerd(profile: &'static Profile, bus: SharedI2c) {
 /// The EMC2101 on the chip diode, fan at full speed until the first
 /// reading; `None` when the profile has none or it does not answer.
 fn emc2101_thermal(profile: &'static Profile, bus: &SharedI2c) -> Option<Thermal> {
-    let mut thermal = profile.emc2101().map(|c| Emc2101::new(bus.clone(), c));
-    if let Some(t) = thermal.as_mut() {
-        match retry_init(|| t.init().and_then(|()| t.set_fan_percent(100))) {
-            Ok(()) => log::info!("board: EMC2101 up, fan 100 %"),
-            Err(e) => fan_chip_gone("EMC2101", format!("{e:?}")),
+    let c = profile.emc2101()?;
+    let mut thermal = None;
+    match retry_init(|| {
+        let mut t = Emc2101::new(bus.clone(), c);
+        let up = t.init().and_then(|()| t.set_fan_percent(100));
+        if up.is_ok() {
+            thermal = Some(t);
         }
+        up
+    }) {
+        Ok(()) => log::info!("board: EMC2101 up, fan 100 %"),
+        Err(e) => fan_chip_gone("EMC2101", format!("{e:?}")),
     }
     thermal
         .filter(|_| state().has_thermal)
@@ -2136,7 +2144,10 @@ fn nano_thermal(
 ) -> Option<Thermal> {
     let mut sensors = channels.map(|ch| Emc2101::new(Muxed::new(bus.clone(), mux, ch), config));
     for (i, s) in sensors.iter_mut().enumerate() {
-        match retry_init(|| s.init().and_then(|()| s.set_fan_percent(100))) {
+        match retry_init(|| {
+            *s = Emc2101::new(Muxed::new(bus.clone(), mux, channels[i]), config);
+            s.init().and_then(|()| s.set_fan_percent(100))
+        }) {
             Ok(()) => log::info!(
                 "board: EMC2101 #{} up (mux channel {}), fan 100 %",
                 i + 1,

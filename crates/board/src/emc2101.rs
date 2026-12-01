@@ -256,6 +256,21 @@ mod tests {
         assert_eq!(s.fan_rpm(), Err(Error::WrongDevice));
     }
 
+    /// One bus error in the init leaves this driver `WrongDevice` for
+    /// good; the board's retry builds a fresh one, which succeeds
+    /// (`board::retry_init` in the firmware).
+    #[test]
+    fn a_failed_init_is_final_and_a_fresh_driver_retries() {
+        let mut s = Emc2101::new(
+            Bus::new(vec![Tx::Nack(ADDR, vec![0xFD])]),
+            Config::BM1370_DIODE,
+        );
+        assert!(matches!(s.init(), Err(Error::Bus(_))));
+        assert_eq!(s.init(), Err(Error::WrongDevice));
+        let mut fresh = Emc2101::new(Bus::new(init_script(0x24)), Config::BM1370_DIODE);
+        fresh.init().unwrap();
+    }
+
     #[test]
     fn nothing_is_sent_before_init() {
         let mut s = Emc2101::new(Bus::new(vec![]), Config::BM1370_DIODE);
