@@ -263,7 +263,7 @@ pub struct Profile {
     /// Small cores per chip as this board's maker counts them, where
     /// that differs from the chip profile's (the Naja Duo used
     /// ESP-Miner's 6725 until its counters read about 6900 per chip,
-    /// like the Gaia's; both now take the chip's 6860). 0 = the chip's own
+    /// like the Gaia's; both now take the chip's 6904). 0 = the chip's own
     /// count. The nominal rate, the efficiency, the self-test's target
     /// and the silence watchdog's window all multiply by it; the
     /// firmware's `board::chip()` carries it into the chip profile.
@@ -791,9 +791,10 @@ pub const BITAXE_NAJA_DUO: Profile = Profile {
     // 2026-11-12): `temptarget 50`; ESP-Miner's own default is 60.
     fan_target_c: 50.0,
     asic_enable: COLOR_ENABLE,
-    // The chip's own count (NerdOS's 6860), as on the Gaia: both chips'
-    // hash counters read about 6900 cores at a fixed clock (2026-11-13,
-    // ESP-Miner issue #2102), ESP-Miner's 6725 was 2.5 % low.
+    // The chip's own count (6904, counted from the core grid), as on the
+    // Gaia: both chips' hash counters read about 6900 cores at a fixed
+    // clock (2026-11-13, ESP-Miner issue #2102), ESP-Miner's 6725 was
+    // 2.6 % low.
     small_cores: 0,
     // Armed 2026-11-27, report-only from the first run (v0.1.44) until
     // then. The check that armed it was circular: it counted where the
@@ -1744,20 +1745,20 @@ mod tests {
     }
 
     /// The Naja Duo since 2026-11-13 asks for no count of its own: the
-    /// chip's 6860 is not a mismatch (the firmware warned "the board's
+    /// chip's 6904 is not a mismatch (the firmware warned "the board's
     /// copy is missing" at every chain start).
     #[test]
     fn a_board_without_a_core_count_of_its_own_fits_every_chip_profile() {
         use super::*;
         assert_eq!(BITAXE_NAJA_DUO.small_cores, 0);
-        assert!(!BITAXE_NAJA_DUO.small_cores_differ(6860));
+        assert!(!BITAXE_NAJA_DUO.small_cores_differ(6904));
         assert!(!BITAXE_NAJA_DUO.small_cores_differ(6725));
         let own = Profile {
             small_cores: 6725,
             ..BITAXE_NAJA_DUO
         };
         assert!(!own.small_cores_differ(6725));
-        assert!(own.small_cores_differ(6860));
+        assert!(own.small_cores_differ(6904));
     }
 
     #[test]
