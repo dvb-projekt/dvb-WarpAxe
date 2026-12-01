@@ -119,7 +119,13 @@ pub const BM1373: ChipProfile = ChipProfile {
     // S21 Pro stock register value." NerdOS uses the same 0x1EB5.
     hcn: Hcn::Fixed(0x0000_1EB5),
     cores: 128,
-    small_cores: 6860,
+    // Counted, not estimated: 432 cores (9-bit core id) of 16 small
+    // cores, where two cores (the same two on each die of both Najas and
+    // the Gaia) answer for 12 only: 432 × 16 − 2 × 4 = 6904 (core grid
+    // from the nonce's core and small-core ids, ESP-Miner issue #2102
+    // and PR #2140, 2026-11-30). NerdOS's 6860 was 0.6 % low,
+    // ESP-Miner's 6725 2.6 %.
+    small_cores: 6904,
     // Eight domain counters, 0x88–0x8B and 0xAC–0xAF, each about an
     // eighth of the total (NerdAxe Gaia, 2026-10-01); read all, no ×2.
     domains: 8,
@@ -469,6 +475,8 @@ mod tests {
     /// the chip's.
     #[test]
     fn with_small_cores_changes_nothing_else() {
+        assert_eq!(BM1373.small_cores, 6904);
+        assert_eq!(BM1373_ESP.small_cores, 6904);
         let naja = BM1373_ESP.with_small_cores(6725);
         assert_eq!(naja.small_cores, 6725);
         assert_eq!(

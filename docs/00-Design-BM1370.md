@@ -819,6 +819,7 @@ the profile format is determined by it, not only by the BM1370.
 | NerdOS `bm1373.cpp` (BitMaker `develop`) | 6860 | `#define BM1373_SMALL_CORE_COUNT 6860` — **marked with `TODO`** |
 | Naja Duo factory measurement in PR #1890 | ~7000 | 4579 GH/s, 2 chips, 327 MHz, 2022 nonces (±2 %) |
 | **Gaia, chip counter via NerdOS, 1 h at 400 MHz** | **~6945** | `hashRate_1h` 2778 GH/s, nonce-based, ±2–3 % |
+| **Core grid, Naja Duo + Gaia (2026-11-30)** | **6904** | counted: 432 cores × 16 small cores, two cores with 12 only; ESP-Miner #2102, PR #2140. WarpAxe uses it since v0.1.51 |
 
 `small_cores` is not a structural number on any BM13xx (BM1366: 894 on 112
 cores) but a *measured* effective value. Both firmware numbers are placeholders.
