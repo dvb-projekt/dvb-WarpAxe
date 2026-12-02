@@ -64,9 +64,9 @@ miner.
 
 ## Compared with the stock firmware
 
-As of 2026-11-16, against [ESP-Miner/AxeOS](https://github.com/bitaxeorg/ESP-Miner)
+As of 2026-12-02, against [ESP-Miner/AxeOS](https://github.com/bitaxeorg/ESP-Miner)
 v2.15.4, [ESP-Miner-NerdQAxePlus](https://github.com/shufps/ESP-Miner-NerdQAxePlus)
-(NerdOS) v1.1.2 and [ForgeOS](https://github.com/wantclue/forge-os) v1.8
+(NerdOS) v1.1.2 and [ForgeOS](https://github.com/wantclue/forge-os) v1.8.1
 (the BitForge Nano's firmware, built on ESP-Miner), from their source. All three
 move fast; corrections welcome.
 
