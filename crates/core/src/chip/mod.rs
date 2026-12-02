@@ -98,6 +98,27 @@ pub enum Hcn {
     None,
 }
 
+/// Where a chip puts its address in the nonces it returns (read
+/// big-endian, as [`crate::result::JobResult::parse`] does).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NonceAddress {
+    /// Bits 24..17, divided by `256 / chips` (ESP-Miner and NerdOS on
+    /// the BM1366/68/70; the BM1397's nonce has the same field). Bits
+    /// 31..25 are the core.
+    High8,
+    /// The 7-bit address A\[6:0\] in bits 22..16, directly below a
+    /// 9-bit core id in bits 31..23 (BM1373): bit 24 is core bit 7, not
+    /// the chip. Core bits as ESP-Miner reassembles them: 6..0 from
+    /// nonce bits 31..25, 7 from bit 24, 8 from bit 23. Chip 1 of a
+    /// two-chip chain at address 16 sets bit 20. ESP-Miner master reads
+    /// bit 24 as address bit 4; its PR #2113 (open on 2026-11-30)
+    /// changes `bm1373_extract_nonce_addr` to bits 22..16 (issue #2102).
+    /// A two-chip board's nonces had bits 20 and 24 each set in half of
+    /// them, independently of each other. Needs a nonzero
+    /// `address_stride`.
+    Low7,
+}
+
 /// What one chip is, and how to bring it up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChipProfile {
@@ -122,6 +143,8 @@ pub struct ChipProfile {
     pub chip_id_alias: u16,
     /// Fixed chain address stride (BM1373: 16); 0 = `256 / chips`.
     pub address_stride: u8,
+    /// Where the chip that found a nonce puts its address in it.
+    pub nonce_address: NonceAddress,
     /// Single-chip commands go to the chip's address shifted right by
     /// this. 0 on every chip: a chip answers to its own address.
     ///
@@ -244,7 +267,7 @@ pub struct ChipProfile {
 impl ChipProfile {
     /// The same chip with another small-core count: a board whose maker
     /// counts the chip's cores differently (ESP-Miner's 6725 on the Naja
-    /// Duo against NerdOS's 6860 on the Gaia, both BM1373). `0` keeps the
+    /// Duo against the counted 6904, both BM1373). `0` keeps the
     /// chip's own count. Everything else, the init above all, is this
     /// profile's.
     pub const fn with_small_cores(mut self, small_cores: u16) -> Self {
@@ -294,18 +317,53 @@ impl ChipProfile {
         (i < usize::from(chip_count)).then_some(i)
     }
 
-    /// Chip index for the eight address bits a nonce carries (bits
-    /// 17..25): the chip's address plus whatever the chip puts in the
-    /// low bits, so the reference divides by `256 / chips` and does not
-    /// expect a multiple. A real BM1370 returned every value with bit
-    /// patterns below its address; the simulator returned the address.
-    pub fn chip_index_from_nonce(&self, chip_count: u8, address_bits: u8) -> Option<usize> {
-        if chip_count == 0 {
-            return None;
+    /// Chip index for a nonce, read big-endian as the chip sent it
+    /// ([`crate::result::JobResult::nonce_be`]). The chip's address plus
+    /// whatever the chip puts in the bits below it, so the index is the
+    /// address bits divided by the interval, not an exact multiple. A
+    /// real BM1370 returned every value with bit patterns below its
+    /// address; the simulator returns the address.
+    ///
+    /// [`NonceAddress::High8`]: bits 24..17 divided by `256 / chips`.
+    /// [`NonceAddress::Low7`]: the address A\[6:0\] in bits 22..16
+    /// divided by the chain's address interval.
+    pub fn chip_index_from_nonce(&self, chip_count: u8, nonce_be: u32) -> Option<usize> {
+        match chip_count {
+            0 => return None,
+            // One chip: every nonce is its own, whatever the bits.
+            1 => return Some(0),
+            _ => {}
         }
-        let interval = (256 / u16::from(chip_count)).max(1);
-        let i = usize::from(address_bits) / usize::from(interval);
+        let (bits, interval) = match self.nonce_address {
+            NonceAddress::High8 => (
+                (nonce_be >> 17) & 0xFF,
+                (256 / u32::from(chip_count)).max(1),
+            ),
+            NonceAddress::Low7 => (
+                (nonce_be >> 16) & 0x7F,
+                u32::from(self.address_interval(chip_count)).max(1),
+            ),
+        };
+        let i = (bits / interval) as usize;
         (i < usize::from(chip_count)).then_some(i)
+    }
+
+    /// The nonce bits 24..17 a chip at `index` of `chip_count` sets
+    /// when the bits below its address are all 0: what the simulator
+    /// stamps into its nonces, inverse of
+    /// [`ChipProfile::chip_index_from_nonce`].
+    pub const fn nonce_address_bits(&self, chip_count: u8, index: u8) -> u8 {
+        match self.nonce_address {
+            NonceAddress::High8 => {
+                if chip_count == 0 {
+                    0
+                } else {
+                    index.wrapping_mul((256 / chip_count as u16) as u8)
+                }
+            }
+            // A[6:1] sit in bits 22..17, the low six of the eight.
+            NonceAddress::Low7 => self.chip_address(chip_count, index) >> 1,
+        }
     }
 
     /// True for the profile's chip id or its alias.

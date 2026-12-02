@@ -28,7 +28,7 @@
 //! bytes), that the chain hashes after this sequence at 300 MHz, and
 //! that the nonces verify against the rolled version.
 
-use super::{ChipProfile, Hcn, InitStep};
+use super::{ChipProfile, Hcn, InitStep, NonceAddress};
 use crate::pll::PllSpec;
 use crate::regs::{reg, BM1397_FAST_UART, BM1397_FAST_UART_BAUD};
 
@@ -92,6 +92,7 @@ pub const BM1397: ChipProfile = ChipProfile {
     host_midstates: 4,
     chip_id_alias: 0,
     address_stride: 0,
+    nonce_address: NonceAddress::High8,
     command_address_shift: 0,
     hcn: Hcn::None,
     // ESP-Miner `main/device_config.h`: core_count 168, small_core_count
@@ -205,7 +206,8 @@ mod tests {
             .count();
         assert_eq!(singles, 0, "no per-chip block");
         assert_eq!(BM1397.chip_address(2, 1), 128);
-        assert_eq!(BM1397.chip_index_from_nonce(1, 0x5A), Some(0));
+        assert_eq!(BM1397.chip_index_from_nonce(1, 0x5A << 17), Some(0));
+        assert_eq!(BM1397.chip_index_from_nonce(2, 1 << 24), Some(1));
     }
 
     #[test]

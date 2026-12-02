@@ -263,7 +263,7 @@ pub struct Profile {
     /// Small cores per chip as this board's maker counts them, where
     /// that differs from the chip profile's (the Naja Duo used
     /// ESP-Miner's 6725 until its counters read about 6900 per chip,
-    /// like the Gaia's; both now take the chip's 6860). 0 = the chip's own
+    /// like the Gaia's; both now take the chip's 6904). 0 = the chip's own
     /// count. The nominal rate, the efficiency, the self-test's target
     /// and the silence watchdog's window all multiply by it; the
     /// firmware's `board::chip()` carries it into the chip profile.
@@ -272,11 +272,13 @@ pub struct Profile {
     /// the chain started over for it (`warpaxe_chain::lone`). `false`
     /// only reports: the silence is logged and shown, nothing restarts.
     /// For a board whose nonce-to-chip attribution has not been seen on
-    /// a device yet (the Naja Duo: ESP-Miner reads bit 24 of the nonce,
-    /// NerdOS bits 24–25, nobody has run two BM1373 under either), where
-    /// a wrong attribution would call a hashing chip silent and restart
-    /// a healthy chain every hour. Flip to `true` once the per-chip
-    /// nonce counts on the device agree with the hash counters.
+    /// a device yet, where a wrong attribution would call a hashing
+    /// chip silent and restart a healthy chain every hour. Flip to
+    /// `true` once the per-chip nonce counts on the device agree with
+    /// the hash counters. The Naja Duo was such a board from its first
+    /// run until 2026-11-27 (two BM1373; the chip is nonce bit 20 there,
+    /// not bit 24 as ESP-Miner read it then; see its profile); the
+    /// NerdQAxe+ still is.
     pub silent_chip_restart: bool,
 }
 
@@ -808,13 +810,25 @@ pub const BITAXE_NAJA_DUO: Profile = Profile {
     // 2026-11-12): `temptarget 50`; ESP-Miner's own default is 60.
     fan_target_c: 50.0,
     asic_enable: COLOR_ENABLE,
-    // The chip's own count (NerdOS's 6860), as on the Gaia: both chips'
-    // hash counters read about 6900 cores at a fixed clock (2026-11-13,
-    // ESP-Miner issue #2102), ESP-Miner's 6725 was 2.5 % low.
+    // The chip's own count (6904, counted from the core grid), as on the
+    // Gaia: both chips' hash counters read about 6900 cores at a fixed
+    // clock (2026-11-13, ESP-Miner issue #2102), ESP-Miner's 6725 was
+    // 2.6 % low.
     small_cores: 0,
-    // Report only until the nonce-to-chip attribution has been seen on a
-    // device: see the field. One line to arm it after the first run.
-    silent_chip_restart: false,
+    // Armed 2026-11-27, report-only from the first run (v0.1.44) until
+    // then. The check that armed it was circular: it counted where the
+    // firmware credited the nonces (bit 24, as ESP-Miner then read it),
+    // and bit 24 is core bit 7 on the BM1373, set in half of every
+    // chip's nonces. The values seen (0, 1, 8, 9, 64, 65, 72, 73 and
+    // the same + 128) already showed the real chip bit: 8, nonce bit 20,
+    // address 16 (`NonceAddress::Low7`, fixed 2026-11-30; on the bench
+    // board bits 20 and 24 were each set in half of 5793 nonces,
+    // independently). Until that fix each chip was credited with half of
+    // both, so a silent chip could not show; no false restart either.
+    // The fleet watches never showed a silent chip on the board. The
+    // restart is host-tested only on this board: a silent chip cannot be
+    // provoked on demand.
+    silent_chip_restart: true,
     ..BITAXE_GAMMA
 };
 
@@ -1381,6 +1395,10 @@ pub const Q1373: Profile = Profile {
     // no HAT when the TMP451 mux is fitted); not part of WarpAxe's first
     // Ethernet round, which covers the boards that have run here.
     ethernet: None,
+    // Report-only until it has run here: four BM1373, chip in nonce
+    // bits 21..20 (`NonceAddress::Low7`), never seen on a device; the
+    // NerdQAxe++'s `true` came along by inheritance.
+    silent_chip_restart: false,
     ..NERDQAXE_PLUSPLUS
 };
 
@@ -1617,15 +1635,17 @@ mod tests {
     }
 
     /// The Naja Duo's own figures from its maker's firmware and factory
-    /// NVS; nothing else carries a board small-core count, and every
-    /// other board restarts its chain for a silent chip.
+    /// NVS; no board carries a small-core count of its own, and every
+    /// board restarts its chain for a silent chip, the Naja Duo too
+    /// since its nonce-to-chip attribution was seen on the device
+    /// (2026-11-27), all but the NerdQAxe+, which has never run.
     #[test]
-    fn naja_duo_counts_the_chips_own_cores_and_only_reports_silence() {
+    fn naja_duo_counts_the_chips_own_cores_and_restarts_for_a_silent_chip() {
         use super::*;
         let naja = Profile::by_name("bitaxe-naja-duo").unwrap();
         assert_eq!(naja.small_cores, 0);
         assert_eq!(naja.fan_target_c, 50.0);
-        assert!(!naja.silent_chip_restart);
+        assert!(naja.silent_chip_restart);
         let vr = naja.tps546().unwrap();
         assert_eq!(
             (vr.iout_oc_warn, vr.iout_oc_fault),
@@ -1661,10 +1681,11 @@ mod tests {
                 continue;
             }
             assert_eq!(p.small_cores, 0, "{}", p.name);
-            // The NerdQAxe+ (never run, BM1368) only reports too.
+            // The NerdQAxe+ (never run, BM1368) and the Q1373 (never
+            // run, four BM1373) only report too.
             assert_eq!(
                 p.silent_chip_restart,
-                p.name != NERDQAXE_PLUS.name,
+                p.name != NERDQAXE_PLUS.name && p.name != Q1373.name,
                 "{}",
                 p.name
             );
@@ -1755,20 +1776,20 @@ mod tests {
     }
 
     /// The Naja Duo since 2026-11-13 asks for no count of its own: the
-    /// chip's 6860 is not a mismatch (the firmware warned "the board's
+    /// chip's 6904 is not a mismatch (the firmware warned "the board's
     /// copy is missing" at every chain start).
     #[test]
     fn a_board_without_a_core_count_of_its_own_fits_every_chip_profile() {
         use super::*;
         assert_eq!(BITAXE_NAJA_DUO.small_cores, 0);
-        assert!(!BITAXE_NAJA_DUO.small_cores_differ(6860));
+        assert!(!BITAXE_NAJA_DUO.small_cores_differ(6904));
         assert!(!BITAXE_NAJA_DUO.small_cores_differ(6725));
         let own = Profile {
             small_cores: 6725,
             ..BITAXE_NAJA_DUO
         };
         assert!(!own.small_cores_differ(6725));
-        assert!(own.small_cores_differ(6860));
+        assert!(own.small_cores_differ(6904));
     }
 
     #[test]
@@ -2158,6 +2179,7 @@ mod tests {
         assert_eq!(NERDQAXE_PLUS.asic, Asic::Bm1368);
         // Never run: report only.
         const { assert!(!NERDQAXE_PLUS.silent_chip_restart) };
+        const { assert!(!Q1373.silent_chip_restart) };
         assert_eq!(NERDQAXE_PLUS.tps53647().unwrap().phases, 2);
         assert_eq!(NERDQAXE_PLUS.thermal, Thermal::Tmp1075Emc2302);
         assert!(ALL

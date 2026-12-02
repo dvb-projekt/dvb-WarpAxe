@@ -5,15 +5,15 @@
 <p align="center">
   <strong>Open-source Rust firmware for BM1370, BM1373 and BM1397 Bitcoin miners</strong><br>
   Runs on Bitaxe Gamma · NerdQAxe++ · NerdOCTAXE-γ · NerdAxe Gaia · BitForge Nano · NerdNOS · Bitaxe Naja Duo<br>
-  <a href="#supported-boards">profiles for 6 more boards</a> · experimental on the T-Display-S3 · Stratum V1 + V2 · AxeOS-compatible API · Signed online updates
+  <a href="#supported-boards">profiles for 7 more boards</a> · experimental on the T-Display-S3 · Stratum V1 + V2 · AxeOS-compatible API · Signed online updates
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
   <img alt="Rust" src="https://img.shields.io/badge/rust-stable%20%2B%20esp-orange">
-  <img alt="Tests" src="https://img.shields.io/badge/host%20tests-838%20passed-brightgreen">
+  <img alt="Tests" src="https://img.shields.io/badge/host%20tests-849%20passed-brightgreen">
   <img alt="Chip" src="https://img.shields.io/badge/chip-ESP32--S3-lightgrey">
-  <a href="https://git.warppool.org/dvb-projekt/dvb-WarpAxe/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.1.50-7B5CFF"></a>
+  <a href="https://git.warppool.org/dvb-projekt/dvb-WarpAxe/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.1.51-7B5CFF"></a>
 </p>
 
 <p align="center">
@@ -51,12 +51,12 @@ crates that run under `cargo test` against a simulated chain and a scripted
 I²C bus, so most of the firmware is tested on a laptop before it touches a
 miner.
 
-> **Status: early (v0.1.50).** It mines 24/7 under WarpTune on five
+> **Status: early (v0.1.51).** It mines 24/7 under WarpTune on five
 > boards, one of each: Bitaxe Gamma (since 25 September), NerdQAxe++ (Rev
 > 6.1, on Stratum V2), NerdOCTAXE-γ (Rev 3.1, 6-phase regulator, since 28
 > September), NerdAxe Gaia and BitForge Nano (since 29 September); since
 > 8 October also a NerdNOS (BM1397), its clock set by hand, and since 12
-> November a Bitaxe Naja Duo. Six
+> November a Bitaxe Naja Duo. Seven
 > more boards have a profile; of these the Bitaxe Gamma Duo and Gamma
 > Turbo have run it at a user's; so has a NerdOCTAXE-γ v2.2 with the
 > 4-phase regulator — see [Supported boards](#supported-boards) before you
@@ -116,7 +116,7 @@ move fast; corrections welcome.
 | Other makers' miners on the swarm page | AxeOS devices only (the browser reads `/api/system/info`) | AxeOS devices only (the browser reads `/api/system/info` and `/api/system/asic`) | AxeOS devices only (the browser reads `/api/system/info` and `/api/system/asic`) | AxeOS, NerdOS, ForgeOS, WarpAxe — and an **Avalon over the cgminer API**, found by the network search and read by the miner, read-only |
 | Web UI languages | English | 9 | English | 8 |
 | Language, tests | C; unit tests (Stratum, ASIC) in CI | C++/C | C; unit tests (Stratum, mining) in QEMU in CI | Rust; chip, chain and board drivers host-tested against a simulated chain and I²C bus |
-| Supported boards | ~20 board versions | 11 boards, plus the NerdAxe Gaia since v1.1.1 | 1 (BitForge Nano) | 7 run, 6 more with a profile (see below) |
+| Supported boards | ~20 board versions | 11 boards, plus the NerdAxe Gaia since v1.1.1 | 1 (BitForge Nano) | 7 run, 7 more with a profile (see below) |
 
 What the stock firmware offers in addition: AxeOS and NerdOS support far more
 boards and have years of use by a large community; AxeOS has a scoreboard, themes,
@@ -207,7 +207,7 @@ gets from AxeOS, NerdOS, ForgeOS and WarpAxe.
 
 <p align="center">
   <img src="docs/screenshots/web-network.png" alt="Network: Wi-Fi, hostname, time by NTP and time zone" width="760"><br>
-  <em>Network — Wi-Fi with a list of networks found, hostname, USB address, time by NTP and time zone, and whether and when the clock was last synchronised.</em>
+  <em>Network — Wi-Fi with a list of networks found, hostname, USB address, IPv6, an optional static IPv4 address (here switched on and in use, each field with the value in use now), time by NTP and time zone, and whether and when the clock was last synchronised.</em>
 </p>
 
 <p align="center">
@@ -314,8 +314,13 @@ back at any time with `GET /api/v1/display/frame`.
   left alone until the next boot or a new clock or voltage. Both clocks
   stop while no work goes out, so a pool outage counts for nothing. On
   a board whose nonce-to-chip attribution has not been seen on a device
-  (the Naja Duo, also after its first run in v0.1.44) the ten minutes are reported in the
-  log and `lastError`, not acted on (`Profile::silent_chip_restart`).
+  (the NerdQAxe+, never run; the Naja Duo from v0.1.44 through v0.1.50)
+  the ten minutes are reported in the log and `lastError`, not acted on
+  (`Profile::silent_chip_restart`). The Naja Duo restarts like the
+  others since v0.1.51: over 3.5 h on our bench its 3,272 nonces fell
+  cleanly into the two chips' halves of the address bits. The restart
+  itself is host-tested only on that board, since a silent chip cannot
+  be provoked on demand.
   Since v0.1.41 also one hash domain stuck while its chip hashes (the
   NerdOctaxe's latch, until then seen only after a warm reboot and in
   the self-test): a domain under 25 % of the mean of the chip's other
@@ -989,7 +994,7 @@ back at any time with `GET /api/v1/display/frame`.
 | BitForge Nano (800) | 2× BM1370 | TPS546 + INA260 | **runs** since 2026-09-29 (ForgeOS's Medium preset 525 MHz / 1150 mV: 2.19 TH/s at 43–45 W; 625 MHz / 1160 mV: 2.53 TH/s at 37–38 A, just below ForgeOS v1.7's Power preset of 636 MHz / 1160 mV (610 MHz / 1200 mV since v1.8)); taken on the first start since v0.1.35 (its PCA9544 mux and INA260 exist on no other board); since v0.1.36 its regulator limits (38 / 40 A, 13.5 V input) and chip diode scale are ForgeOS's ([`docs/08`](docs/08-Temperature-stop-limits-against-the-stock-firmware.md)) |
 | Bitaxe Gamma Duo (650) | 2× BM1370 | TPS546 | profile; runs at a user's since 2026-09-30 (v0.1.10), not on our bench; free clock values with `?oc` as on the Gamma |
 | Bitaxe Gamma Turbo (801) | 2× BM1370 | 2× TPS546 | profile; runs at a user's since 2026-10-01 (v0.1.11), not on our bench (a pair at 850 MHz / 1250 mV under AXP90 coolers; both chips' diodes read since v0.1.42, the start without a false overheat stop since v0.1.43, the diodes counted only once the chips run since v0.1.44); free clock values with `?oc` as on the Gamma |
-| Bitaxe Naja Duo (1201) | 2× BM1373 | 2× TPS546 (two domains) | **runs** since 2026-11-12 (v0.1.44, on our bench; the web UI marks it untested until it has run for some days); the chips come up with ESP-Miner's BM1373 init (3 MBaud, the IO strength for the end of each voltage domain), the same init at 1 MBaud and NerdOS's behind it as fallbacks (`chipInit`), the chip's 6860 small cores (both chips' counters read about 6900, as the Gaia's) and a 50 °C fan target; one silent chip is reported, not restarted, until the nonce-to-chip attribution has been seen on a device; the self-test reads both regulator phases; AxeOS's display rotation taken over the right way up since v0.1.44; clock options up to 550 MHz and the core voltage capped at 1120 mV since v0.1.45 (WarpTune's Max ceiling; a higher stored voltage is set to 1120 mV at start); free values up to 600 MHz, the maker's documented overclock (600 MHz / 1120 mV; on our bench it ran 2.6 h, with the regulator at 84 °C without a rear fan) |
+| Bitaxe Naja Duo (1201) | 2× BM1373 | 2× TPS546 (two domains) | **runs** since 2026-11-12 (v0.1.44, on our bench; marked tested in the web UI since v0.1.51); the chips come up with ESP-Miner's BM1373 init (3 MBaud, the IO strength for the end of each voltage domain), the same init at 1 MBaud and NerdOS's behind it as fallbacks (`chipInit`), the chip's 6904 small cores (counted from the core grid since v0.1.51; both chips' counters read about 6900, as the Gaia's) and a 50 °C fan target; one silent chip restarts the chain as on the other boards since v0.1.51 (reported only before that, until the nonce-to-chip attribution had been seen on our bench); the self-test reads both regulator phases; AxeOS's display rotation taken over the right way up since v0.1.44; clock options up to 550 MHz and the core voltage capped at 1120 mV since v0.1.45 (WarpTune's Max ceiling; a higher stored voltage is set to 1120 mV at start); free values up to 600 MHz, the maker's documented overclock (600 MHz / 1120 mV; on our bench it ran 2.6 h, with the regulator at 84 °C without a rear fan) |
 | Bitaxe Gamma Hex (1300) | 6× BM1370 | 4× TPS546 (two domains) | profile only, not run yet; only the EMC2103's diode 2 is read as the chip temperature (ESP-Miner also acts on diode 1: to be settled before its first run) |
 | NerdAxe Gamma | 1× BM1370 | TPS546 | profile only, not run yet |
 | NerdAxe Gaia | 1× BM1373 | TPS546 (12 V) | **runs** since 2026-09-29; at 420 MHz / 960 mV the pool counts 102% of the expected rate, as with its stock firmware, but the core then draws 31–33 A against the regulator's 33 A limit, so ours runs at 380 MHz / 960 mV (31 A); clock and voltage capped at 420 MHz / 970 mV; since v0.1.16 its regulator runs in the range the board is strapped for (0.5–1.5 V); taken on the first start since v0.1.35 (TPS546 and EMC2101 on the Nerd pins with 12 V at the regulator; the same parts at 5 V are a NerdAxe Gamma) |

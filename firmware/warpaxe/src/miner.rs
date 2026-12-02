@@ -501,12 +501,12 @@ pub fn core_hist() -> Vec<CoreHist> {
     CORES.lock().unwrap().clone()
 }
 
-/// How often each value of the nonce's eight address bits (bits 17–24,
-/// `(nonce >> 17) & 0xFF`) was seen since the chain started: what the
-/// chip attribution divides by `256 / chips` (ESP-Miner; NerdOS reads
-/// bits 24–25 instead). On a two-chip board the values should fall into
-/// two halves, 0–127 for chip 0 and 128–255 for chip 1, each about half
-/// of all nonces; anything else is the attribution question answered.
+/// How often each value of the nonce's bits 24..17 (`(nonce >> 17) &
+/// 0xFF`) was seen since the chain started. On the BM1366/68/70 these
+/// are the chip's address, divided by `256 / chips`; on the BM1373 bits
+/// 24..23 are core bits and the address sits in bits 22..16 (chip 1 of
+/// two sets bit 20, value 8 here; `NonceAddress`). Either way, each
+/// chip's share should match its hash counters.
 static NONCE_ADDRESS_BITS: Mutex<[u32; 256]> = Mutex::new([0; 256]);
 
 fn address_seen(nonce: u32) {
@@ -751,8 +751,9 @@ fn run(mut uart: ChipUart) {
     // One chip silent while the others hash, and one hash domain stuck
     // while its chip hashes: both kept across chain restarts, and both
     // share the hour between two interventions. A board whose nonce-to-
-    // chip attribution is not confirmed on a device (the Naja Duo) only
-    // reports the silence (`Profile::silent_chip_restart`).
+    // chip attribution is not confirmed on a device (the NerdQAxe+; the
+    // Naja Duo until v0.1.51) only reports the silence
+    // (`Profile::silent_chip_restart`).
     // In PSRAM with the chain driver, not on this stack (`Held`).
     let Held { chain, lone, latch } = held();
     if !board::profile().silent_chip_restart {
@@ -971,7 +972,10 @@ fn run(mut uart: ChipUart) {
                         worth.set(chain.difficulty(), now);
                         let chip_diff = f64::from(worth.mask());
                         hashes += worth.hashes(diff, now);
-                        let want = stratum::state().difficulty.max(1.0);
+                        // The higher of the pool difficulty when this job
+                        // came and now: a ckpool judges an older job's
+                        // share on the former (stratum::share_difficulty).
+                        let want = stratum::share_difficulty(&job.job_id).max(1.0);
                         let below_ticket = diff < chip_diff;
                         update(|s| {
                             s.nonces += 1;
@@ -983,14 +987,16 @@ fn run(mut uart: ChipUart) {
                         });
                         // The share first: what follows may write to flash
                         // (a new best difficulty, a block's record), and a
-                        // block's share must not wait for that.
-                        if diff >= want {
+                        // block's share must not wait for that. A block
+                        // goes out even below the share difficulty (a
+                        // test network under a high pool difficulty).
+                        let block = block::meets_target(&hash, job.nbits);
+                        if diff >= want || block {
                             // How old the stratum job is at submit time, in
                             // notifies and seconds: a pool keeps only a few
                             // recent jobs, older ones come back "stale".
                             let age_n = stratum::state().jobs_received.saturating_sub(*job_seq);
                             let age_s = diag::uptime_s().saturating_sub(*job_t);
-                            let block = block::meets_target(&hash, job.nbits);
                             if stratum::submit(job, f.ntime, f.nonce, f.version ^ job.version, block) {
                                 update(|s| {
                                     s.shares_sent += 1;

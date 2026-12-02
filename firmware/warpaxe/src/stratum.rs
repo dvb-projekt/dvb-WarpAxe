@@ -7,9 +7,11 @@
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
-use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+// Not std::sync::mpsc: its channel is built with an align(64) stack
+// local, see warpaxe_stratum::queue.
+use warpaxe_stratum::queue::{queue, Sender};
 
 use serde::Serialize;
 use warpaxe_stratum::message::{
@@ -85,6 +87,14 @@ pub struct StratumState {
     pub tls: bool,
     /// The live session speaks Stratum V2 (always encrypted).
     pub sv2: bool,
+    /// The live (or tried) pool is plain Stratum V1 on a public host
+    /// (`warpaxe_stratum::guard::plain_public`): the connection a
+    /// reroute can take over.
+    pub plain_public: bool,
+    /// The main pool's certificate or key was refused and the fallback
+    /// is plain on a public host: the miner stays on the main pool
+    /// instead of switching (`warpaxe_stratum::guard::hold_main`).
+    pub held_for_cert: bool,
     /// Height of the block the current job builds (BIP34), 0 = unknown.
     pub block_height: u64,
     /// Network difficulty of the current job (from nbits).
@@ -221,9 +231,10 @@ enum Outgoing {
     },
 }
 
-/// The newest work with its notify number and block-change number,
-/// published together so the miner's view of both stays in step.
-static NOTIFY: Mutex<Option<(Feed, u64, u64)>> = Mutex::new(None);
+/// The newest work with its notify number, block-change number and the
+/// pool difficulty in force when it came, published together so the
+/// miner's view of them stays in step.
+static NOTIFY: Mutex<Option<(Feed, u64, u64, f64)>> = Mutex::new(None);
 /// The job ids the miner has taken from this session's work
 /// (`next_job`), newest last, at most [`SESSION_JOBS_MAX`]. Emptied when
 /// a session ends, with [`NOTIFY`]. A share for a job not in it was found
@@ -231,12 +242,18 @@ static NOTIFY: Mutex<Option<(Feed, u64, u64)>> = Mutex::new(None);
 /// new pool's first job arrives) and would only come back stale: it is
 /// dropped and counted instead of sent (device test 2026-11-22: 1 reject
 /// after a V2 → V1 switch, 9 during a session without a job yet).
-static SESSION_JOBS: Mutex<std::collections::VecDeque<String>> =
+/// Each id with the pool difficulty its notify came under
+/// ([`share_difficulty`]).
+static SESSION_JOBS: Mutex<std::collections::VecDeque<(String, f64)>> =
     Mutex::new(std::collections::VecDeque::new());
 const SESSION_JOBS_MAX: usize = 64;
 /// Shares dropped because their job came from an earlier session
 /// (`sharesDroppedOldSession` in the API).
 pub static OLD_SESSION_SHARES: AtomicU32 = AtomicU32::new(0);
+/// The pool set a difficulty in this session. Until then the state still
+/// holds the previous pool's, and a notify is recorded under 0 (the
+/// current difficulty decides) rather than under that.
+static DIFFICULTY_SET: AtomicBool = AtomicBool::new(false);
 static EXTRANONCE2: Mutex<u32> = Mutex::new(0);
 static SUBMIT: Mutex<Option<Sender<Outgoing>>> = Mutex::new(None);
 static NEXT_ID: Mutex<u64> = Mutex::new(100);
@@ -295,7 +312,7 @@ fn update(f: impl FnOnce(&mut StratumState)) {
 /// re-submitting work to the chips never repeats a nonce space.
 pub fn next_job() -> Option<(Job, u64, u64)> {
     let g = NOTIFY.lock().unwrap();
-    let (feed, seq, clean_seq) = g.as_ref()?;
+    let (feed, seq, clean_seq, diff) = g.as_ref()?;
     let size = match feed {
         Feed::V1(session, _) => session.extranonce2_size,
         Feed::V2(t) => t.extranonce2_size,
@@ -313,15 +330,20 @@ pub fn next_job() -> Option<(Job, u64, u64)> {
     }?;
     {
         let mut ids = SESSION_JOBS.lock().unwrap();
-        if ids.back() != Some(&job.job_id) {
+        if ids.back().map(|(id, _)| id) != Some(&job.job_id) {
             // A pool that sends an earlier id again moves it to the back,
-            // so the cap drops the ids not used for longest.
-            if let Some(i) = ids.iter().position(|id| *id == job.job_id) {
-                ids.remove(i);
+            // so the cap drops the ids not used for longest. It keeps the
+            // higher of its two difficulties: either may be the one the
+            // pool judges its shares on.
+            let mut d = *diff;
+            if let Some(i) = ids.iter().position(|(id, _)| *id == job.job_id) {
+                if let Some((_, old)) = ids.remove(i) {
+                    d = d.max(old);
+                }
             } else if ids.len() >= SESSION_JOBS_MAX {
                 ids.pop_front();
             }
-            ids.push_back(job.job_id.clone());
+            ids.push_back((job.job_id.clone(), d));
         }
     }
     Some((job, *seq, *clean_seq))
@@ -333,7 +355,7 @@ pub fn next_job() -> Option<(Job, u64, u64)> {
 /// never judged on a hash from one job and a height from another.
 pub fn tip() -> Option<([u8; 32], u64)> {
     let g = NOTIFY.lock().unwrap();
-    let (feed, _, _) = g.as_ref()?;
+    let (feed, _, _, _) = g.as_ref()?;
     Some(match feed {
         Feed::V1(_, prepared) => (*prepared.prev_hash(), prepared.height()),
         Feed::V2(t) => (t.prev_hash, t.height()),
@@ -345,7 +367,7 @@ pub fn tip() -> Option<([u8; 32], u64)> {
 /// against the counters, so the order of the two writes no longer
 /// matters.
 fn publish(feed: Feed, clean: bool) {
-    let (seq, clean_seq) = {
+    let (seq, clean_seq, diff) = {
         let mut g = STATE.lock().unwrap();
         let s = g.get_or_insert_with(StratumState::default);
         s.jobs_received += 1;
@@ -354,11 +376,33 @@ fn publish(feed: Feed, clean: bool) {
             s.clean_jobs += 1;
             s.last_clean_uptime_s = diag::uptime_s();
         }
-        (s.jobs_received, s.clean_jobs)
+        // The difficulty this notify comes under: a pool sends a change
+        // before the notify it applies to. None set in this session yet
+        // (a notify ahead of the first set_difficulty): 0, not the last
+        // pool's, so the current one decides once it comes.
+        let diff = if DIFFICULTY_SET.load(Ordering::Relaxed) { s.difficulty } else { 0.0 };
+        (s.jobs_received, s.clean_jobs, diff)
     };
-    *NOTIFY.lock().unwrap() = Some((feed, seq, clean_seq));
+    *NOTIFY.lock().unwrap() = Some((feed, seq, clean_seq, diff));
     // Work from a pool: it answers (and ends an outage).
     pools(|w, now| w.answered(now));
+}
+
+/// The difficulty a hash found on `job_id` must reach to go to the pool:
+/// the higher of the pool difficulty when that job's notify came and now
+/// ([`warpaxe_stratum::job::share_floor`]). A job not on record (an
+/// earlier session's) goes by the current one. Reads without cloning the
+/// state: the miner asks for every nonce.
+pub fn share_difficulty(job_id: &str) -> f64 {
+    let now = STATE.lock().unwrap().as_ref().map_or(0.0, |s| s.difficulty);
+    let at_job = SESSION_JOBS
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(id, _)| id == job_id)
+        .map(|(_, d)| *d);
+    warpaxe_stratum::job::share_floor(at_job, now)
 }
 
 /// Queue a share. Silently dropped when no session is up.
@@ -366,7 +410,7 @@ pub fn submit(job: &Job, ntime: u32, nonce: u32, version_bits: u32, block: bool)
     // A block candidate always goes out: a pool that kept the job (same
     // extranonce1 after a quick reconnect) may still take it, and a
     // stale reject costs nothing next to a block lost.
-    if !block && !SESSION_JOBS.lock().unwrap().contains(&job.job_id) {
+    if !block && !SESSION_JOBS.lock().unwrap().iter().any(|(id, _)| *id == job.job_id) {
         let n = OLD_SESSION_SHARES.fetch_add(1, Ordering::Relaxed) + 1;
         log::info!(
             "stratum: share for job {} from an earlier session dropped, not sent ({n} so far)",
@@ -828,6 +872,10 @@ fn run() {
     let mut probing = false;
     // That probe's second try, IPv4 first after silence over IPv6, used.
     let mut probe_retried = false;
+    // The main pool's certificate was refused and the fallback is plain
+    // on a public host: no switch until the main pool is accepted again
+    // or the settings change (`warpaxe_stratum::guard::hold_main`).
+    let mut cert_hold = false;
     // PSRAM like this thread (see `start`): a TCP connect, no flash.
     if diag::spawn_psram("probe", 4096, probe_primary).is_err() {
         std::thread::Builder::new()
@@ -843,6 +891,7 @@ fn run() {
             fails = 0;
             backoff = Duration::from_secs(3);
             probing = false;
+            cert_hold = false;
             BACK_UNREPORTED.store(false, Ordering::Relaxed);
             PROBE_EVERY_S.store(PRIMARY_PROBE, Ordering::Relaxed);
             crate::net::dial::forget_no_work();
@@ -859,10 +908,34 @@ fn run() {
         }
         let fallback_ok =
             cfg.use_fallback && !cfg.fallback_url.is_empty() && !cfg.fallback_user.is_empty();
+        // Protected: TLS, or Stratum V2 with the pool's authority key
+        // (without one the Noise handshake trusts any key).
+        let main_protected = if cfg.sv2() {
+            !cfg.stratum_v2_authority_pubkey.trim().is_empty()
+        } else {
+            cfg.stratum_tls > 0
+        };
+        let fallback_plain_public = fallback_ok
+            && warpaxe_stratum::guard::plain_public(
+                cfg.fallback_tls > 0,
+                cfg.fallback_sv2(),
+                &cfg.fallback_url,
+            );
+        if !(main_protected && fallback_plain_public) {
+            // The settings no longer call for it (a saved change also
+            // clears it, above).
+            cert_hold = false;
+        }
+        // Where the hold stands, the fallback is not there to switch to.
+        let fallback_ok = fallback_ok && !cert_hold;
         if !fallback_ok {
             on_fallback = false;
         } else if !on_fallback && fails >= FAILS_BEFORE_FALLBACK && !pools_out() {
-            log::warn!("stratum: main pool failed {fails} times, switching to the fallback");
+            if fallback_plain_public {
+                log::warn!("stratum: main pool failed {fails} times, switching to the fallback, which is unencrypted on a public host");
+            } else {
+                log::warn!("stratum: main pool failed {fails} times, switching to the fallback");
+            }
             crate::events::record("pool", warpaxe_diag::events::detail::pool_fallback(fails));
             on_fallback = true;
             fails = 0;
@@ -913,17 +986,21 @@ fn run() {
             s.tls = tls && !sv2;
             s.tls_pinned = false;
             s.sv2 = sv2;
+            s.plain_public = warpaxe_stratum::guard::plain_public(tls, sv2, &host);
+            s.held_for_cert = cert_hold;
             s.connected = false;
             s.local_ip = None;
             s.subscribed = false;
             s.authorized = false;
             s.pool_ip.clear();
         });
+        DIFFICULTY_SET.store(false, Ordering::Relaxed);
         let started = Instant::now();
         let jobs_before = state().jobs_received;
         // Only this session's verdict counts (a `continue` above could
         // have left the last one's flag standing).
         CLOCK_UNSURE.store(false, Ordering::Relaxed);
+        REFUSED.store(false, Ordering::Relaxed);
         // The probe's word is for the fallback session it ended, and is
         // taken right after it (below). One left standing (a settings
         // change ended that session first) must not end the next
@@ -961,6 +1038,7 @@ fn run() {
                 fails = 0;
                 backoff = Duration::from_secs(3);
                 probing = false;
+                cert_hold = false;
                 BACK_UNREPORTED.store(false, Ordering::Relaxed);
                 PROBE_EVERY_S.store(PRIMARY_PROBE, Ordering::Relaxed);
                 crate::net::dial::forget_no_work();
@@ -1090,6 +1168,25 @@ fn run() {
             }
         }
         let held = started.elapsed() >= SHORT_SESSION && !no_work;
+        // The main pool's certificate refused while the fallback is plain
+        // on a public host: stay (`warpaxe_stratum::guard::hold_main`).
+        // Before the probe's branches, so a return from the fallback that
+        // meets a refused certificate holds too instead of going back.
+        let refused = REFUSED.swap(false, Ordering::Relaxed);
+        if !held
+            && !on_fallback
+            && !cert_hold
+            && warpaxe_stratum::guard::hold_main(main_protected, fallback_plain_public, refused)
+        {
+            cert_hold = true;
+            fails = 0;
+            probing = false;
+            // A return still pending is not one: the miner never mined there.
+            BACK_UNREPORTED.store(false, Ordering::Relaxed);
+            update(|s| s.held_for_cert = true);
+            log::warn!("stratum: the main pool's certificate was refused; the fallback is unencrypted on a public host, so the miner stays on the main pool");
+            crate::events::record("pool", warpaxe_diag::events::detail::pool_held_cert());
+        }
         if probing && (on_fallback || !net_up) {
             // The probe's session ended without a network, or the pool
             // choice moved on to the fallback since (the outage's rounds,
@@ -1164,7 +1261,8 @@ fn run() {
                 // turn, a round every half minute, until one sends work
                 // (`publish`). The main pool is tried again too, which
                 // the fallback's own backoff never did.
-                let (next_fallback, pause_s) = outage::next_probe(on_fallback, fallback_ok);
+                let (next_fallback, pause_s) =
+                    outage::next_probe(on_fallback, fallback_ok && !cert_hold);
                 if next_fallback != on_fallback {
                     STALE.lock().unwrap().switched();
                 }
@@ -1181,7 +1279,7 @@ fn run() {
                 // are known to be out (the fallback alone used to be
                 // retried for ever). `fails` stays at 0 meanwhile: no
                 // switch at the loop's top, no fallback event per turn.
-                if fallback_ok && WATCH.lock().unwrap().alternate() {
+                if fallback_ok && !cert_hold && WATCH.lock().unwrap().alternate() {
                     on_fallback = !on_fallback;
                     fails = 0;
                     STALE.lock().unwrap().switched();
@@ -1196,6 +1294,12 @@ fn run() {
             if !on_fallback {
                 probing = false;
                 PROBE_EVERY_S.store(PRIMARY_PROBE, Ordering::Relaxed);
+                if cert_hold {
+                    // Accepted again and mined on: the fallback is there
+                    // to switch to once more.
+                    cert_hold = false;
+                    update(|s| s.held_for_cert = false);
+                }
             }
         }
     }
@@ -1300,6 +1404,9 @@ fn session(
     let stream = match Link::connect(host, port, tls, pin) {
         Ok(s) => Arc::new(s),
         Err(e) => {
+            if tls && crate::tls_trust::pool_refused() {
+                REFUSED.store(true, Ordering::Relaxed);
+            }
             // A certificate refused for its key alone: the Pool page
             // offers the key seen for confirmation (RAM only; the pin
             // is written by the HTTP handler on the click).
@@ -1383,7 +1490,7 @@ fn session(
         stream.send(hello.as_bytes())?;
     }
     let pending: Arc<Mutex<HashMap<u64, String>>> = Arc::new(Mutex::new(HashMap::new()));
-    let (tx, rx) = channel::<Outgoing>();
+    let (tx, rx) = queue::<Outgoing>();
     *SUBMIT.lock().unwrap() = Some(tx);
     {
         let stream = Arc::clone(&stream);
@@ -1531,6 +1638,7 @@ fn session(
             Incoming::SetDifficulty(d) => {
                 log::info!("stratum: difficulty {}", fmt_difficulty(d));
                 update(|s| s.difficulty = d);
+                DIFFICULTY_SET.store(true, Ordering::Relaxed);
                 if let Some(s) = sess.as_mut() {
                     s.difficulty = d;
                 }
@@ -1704,6 +1812,10 @@ const CLOCK_GRACE_S: u64 = 300;
 /// Set by a V2 session whose certificate check failed against a clock
 /// NTP had not confirmed; `run` takes it and skips the failure count.
 static CLOCK_UNSURE: AtomicBool = AtomicBool::new(false);
+/// Set by a session whose pool presented a certificate that was refused
+/// (TLS: `tls_trust::pool_refused`; Sv2: a certificate not signed by the
+/// authority key). `run` takes it for `warpaxe_stratum::guard::hold_main`.
+static REFUSED: AtomicBool = AtomicBool::new(false);
 
 /// The Sv2 session on a thread whose stack lives in PSRAM: the Noise
 /// handshake (secp256k1) wants more stack than the V1 thread carries,
@@ -1717,7 +1829,7 @@ fn session_v2_on_psram(
 ) -> anyhow::Result<()> {
     // The error itself, not its text: `run` tells a stuck pool
     // (`StaleJob`) from other ends by its type.
-    let (tx, rx) = channel::<anyhow::Result<()>>();
+    let (tx, rx) = queue::<anyhow::Result<()>>();
     let handle = diag::spawn_psram("sv2", 32 * 1024, move || {
         let r = session_v2(&host, port, &user, &pool, fallback);
         let _ = tx.send(r);
@@ -1833,8 +1945,12 @@ fn session_v2(
         // A certificate that fails against a clock NTP has not confirmed
         // is the clock's doing until proven otherwise: `run` does not
         // count it towards the fallback.
-        if clock_unsure && matches!(e, warpaxe_sv2::Error::Certificate(_)) {
-            CLOCK_UNSURE.store(true, Ordering::Relaxed);
+        if matches!(e, warpaxe_sv2::Error::Certificate(_)) {
+            if clock_unsure {
+                CLOCK_UNSURE.store(true, Ordering::Relaxed);
+            } else {
+                REFUSED.store(true, Ordering::Relaxed);
+            }
         }
         anyhow::anyhow!("sv2: {e}")
     })?;
@@ -1882,7 +1998,7 @@ fn session_v2(
     let hello = client.lock().unwrap().hello();
     send_frame(&stream, &transport, &hello)?;
 
-    let (tx, rx) = channel::<Outgoing>();
+    let (tx, rx) = queue::<Outgoing>();
     *SUBMIT.lock().unwrap() = Some(tx);
     {
         let stream = Arc::clone(&stream);
@@ -2047,6 +2163,7 @@ fn on_v2_event(ev: Event, user: &str, started: &Instant) -> anyhow::Result<()> {
         Event::Difficulty(d) => {
             log::info!("stratum: difficulty {}", fmt_difficulty(d));
             update(|s| s.difficulty = d);
+            DIFFICULTY_SET.store(true, Ordering::Relaxed);
         }
         Event::Job(t) => {
             let clean = t.clean;
