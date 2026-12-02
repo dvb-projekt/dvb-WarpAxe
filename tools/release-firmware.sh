@@ -49,6 +49,11 @@ git -C "$ROOT" fetch -q origin
 # already carries work that must not ship yet.
 [ -n "$(git -C "$ROOT" branch -r --contains "$COMMIT")" ] || { echo "HEAD is not pushed to any branch" >&2; exit 1; }
 
+# esp-idf-sys reruns the ESP-IDF build only when sdkconfig.defaults or
+# bindings.h changed, so the app descriptor's version kept whatever git
+# described at the last IDF build (v0.1.51 shipped "v0.1.50-12-g531992a"):
+# touch it so the descriptor names this commit.
+touch "$FW/bindings.h"
 (cd "$FW" && cargo build --release)
 # The app trusts the pinned CA bundle alone (firmware/warpaxe/certificates):
 # checked in the build that just ran (the newest esp-idf-sys out directory).
