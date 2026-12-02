@@ -12,8 +12,8 @@
 //! fill 0xa5a5a5a5. A v0.1.51 core dump (2026-12-02) showed exactly that:
 //! a double exception at 0xa5a5a585 in the "sv2" thread at its start; the
 //! "stratum" thread's boot panic on 2026-11-19 fits the same picture.
-//! `stratum::run`, `session_v2` and std's `channel::<Outgoing>` were the
-//! only functions with that prologue. This queue holds a `Mutex` and a
+//! `stratum::run` and `session_v2`, which built a channel inline, were
+//! the only functions with that prologue. This queue holds a `Mutex` and a
 //! `Condvar` and nothing aligned beyond a word.
 //!
 //! Semantics as std's for what the firmware uses: [`Sender::send`] fails

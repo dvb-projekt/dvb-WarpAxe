@@ -14,9 +14,11 @@ behind: an interrupt between `entry` and the add spills the caller's
 registers to the old place, and the frame later reads its caller's link
 from the new one. On a fresh FreeRTOS stack that is 0xa5a5a5a5, a double
 exception at 0xa5a5a585 (v0.1.51 core dump, 2026-12-02,
-crates/stratum/src/queue.rs). GCC uses movsp for this; the check looks at
-the first instructions of every function for an `and` on a1 followed by
-an add, sub or mov into a1.
+crates/stratum/src/queue.rs). GCC uses movsp for this. A Rust function
+writes a1 only with `entry` (or `movsp`): the check fails on any other
+write to a1 in a Rust function's prologue (up to its first branch or
+call, at most 32 instructions). C and assembly (the interrupt vectors
+move a1 on purpose) are not judged.
 
     tools/check-stack-realign.py <elf>
 
@@ -29,7 +31,7 @@ import re
 import subprocess
 import sys
 
-PROLOGUE = 8  # instructions after the label that are looked at
+PROLOGUE = 32  # at most this many instructions after the label, up to the first branch or call
 
 def objdump() -> str:
     tool = os.environ.get("LLVM_OBJDUMP")
@@ -51,14 +53,16 @@ def main() -> int:
                          check=True, capture_output=True, text=True).stdout
     hits = []
     func = None
-    seen = 0
-    and_on_sp = False
+    seen = PROLOGUE
     for line in out.splitlines():
         m = LABEL.match(line)
         if m:
-            func, seen, and_on_sp = (m.group(1), m.group(2)), 0, False
+            func = (m.group(1), m.group(2))
+            # Rust symbols only: v0 (_R...) and legacy (_ZN...17h...E).
+            rust = func[1].startswith("_R") or (func[1].startswith("_ZN") and "17h" in func[1])
+            seen = 0 if rust else PROLOGUE
             continue
-        if func is None or seen >= PROLOGUE:
+        if seen >= PROLOGUE:
             continue
         m = INSN.match(line)
         if not m:
@@ -69,13 +73,16 @@ def main() -> int:
             seen = PROLOGUE  # data in a code section: nothing to judge
             continue
         regs = args.split(",")
-        if op == "and" and "a1" in regs[1:]:
-            and_on_sp = True
-        elif and_on_sp and op in ("add", "add.n", "sub", "mov", "mov.n", "or") and regs[0] == "a1":
+        # Stores and special-register writes name a1 first but only read it.
+        reads_only = op.startswith(("s8i", "s16i", "s32", "ssi", "ssx", "wsr", "wur", "ee.st"))
+        nop = op == "or" and regs == ["a1", "a1", "a1"]
+        if regs[0] == "a1" and op not in ("entry", "movsp") and not reads_only and not nop:
             hits.append((func, m.group(1)))
             seen = PROLOGUE
+        elif op.startswith(("b", "j", "call", "ret")):
+            seen = PROLOGUE  # the prologue is over
     for (addr, name), at in hits:
-        print(f"stack realigned without movsp: {name} at {addr} (add at {at})")
+        print(f"stack realigned without movsp: {name} at {addr} (a1 written at {at})")
     if hits:
         print(f"{len(hits)} function(s) realign the stack without movsp: "
               "keep align(64) values (std::sync::mpsc) off their frames",
