@@ -7,9 +7,11 @@
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
-use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+// Not std::sync::mpsc: its channel is built with an align(64) stack
+// local, see warpaxe_stratum::queue.
+use warpaxe_stratum::queue::{queue, Sender};
 
 use serde::Serialize;
 use warpaxe_stratum::message::{
@@ -1488,7 +1490,7 @@ fn session(
         stream.send(hello.as_bytes())?;
     }
     let pending: Arc<Mutex<HashMap<u64, String>>> = Arc::new(Mutex::new(HashMap::new()));
-    let (tx, rx) = channel::<Outgoing>();
+    let (tx, rx) = queue::<Outgoing>();
     *SUBMIT.lock().unwrap() = Some(tx);
     {
         let stream = Arc::clone(&stream);
@@ -1827,7 +1829,7 @@ fn session_v2_on_psram(
 ) -> anyhow::Result<()> {
     // The error itself, not its text: `run` tells a stuck pool
     // (`StaleJob`) from other ends by its type.
-    let (tx, rx) = channel::<anyhow::Result<()>>();
+    let (tx, rx) = queue::<anyhow::Result<()>>();
     let handle = diag::spawn_psram("sv2", 32 * 1024, move || {
         let r = session_v2(&host, port, &user, &pool, fallback);
         let _ = tx.send(r);
@@ -1996,7 +1998,7 @@ fn session_v2(
     let hello = client.lock().unwrap().hello();
     send_frame(&stream, &transport, &hello)?;
 
-    let (tx, rx) = channel::<Outgoing>();
+    let (tx, rx) = queue::<Outgoing>();
     *SUBMIT.lock().unwrap() = Some(tx);
     {
         let stream = Arc::clone(&stream);
