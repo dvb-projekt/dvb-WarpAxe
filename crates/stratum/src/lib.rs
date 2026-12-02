@@ -22,6 +22,7 @@ pub mod message;
 pub mod outage;
 pub mod payout;
 pub mod payout_check;
+pub mod queue;
 pub mod stale;
 pub mod url;
 

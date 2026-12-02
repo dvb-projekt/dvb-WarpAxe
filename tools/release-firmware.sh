@@ -49,6 +49,11 @@ git -C "$ROOT" fetch -q origin
 # already carries work that must not ship yet.
 [ -n "$(git -C "$ROOT" branch -r --contains "$COMMIT")" ] || { echo "HEAD is not pushed to any branch" >&2; exit 1; }
 
+# esp-idf-sys reruns the ESP-IDF build only when sdkconfig.defaults or
+# bindings.h changed, so the app descriptor's version kept whatever git
+# described at the last IDF build (v0.1.51 shipped "v0.1.50-12-g531992a"):
+# touch it so the descriptor names this commit.
+touch "$FW/bindings.h"
 (cd "$FW" && cargo build --release)
 # The app trusts the pinned CA bundle alone (firmware/warpaxe/certificates):
 # checked in the build that just ran (the newest esp-idf-sys out directory).
@@ -75,6 +80,10 @@ espflash save-image --chip esp32s3 --flash-size 16mb \
 # before a %s would crash the line that prints it. CI builds no ESP image,
 # so the check runs here, on the image that ships.
 python3 "$ROOT/tools/check-printf.py" "$OUT/warpaxe.bin"
+# No function may realign its stack without movsp (an align(64) local,
+# e.g. std's mpsc channel): an interrupt in its prologue leaves a broken
+# caller link behind (v0.1.51 core dump, crates/stratum/src/queue.rs).
+python3 "$ROOT/tools/check-stack-realign.py" "$FW/target/xtensa-esp32s3-espidf/release/warpaxe"
 APP_BYTES=$(wc -c < "$OUT/warpaxe.bin")
 HEADROOM=$((0x2F0000 - APP_BYTES))
 echo "import window headroom: $HEADROOM bytes below 0x2F0000 (app $APP_BYTES bytes)"
