@@ -11,9 +11,9 @@
 <p align="center">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
   <img alt="Rust" src="https://img.shields.io/badge/rust-stable%20%2B%20esp-orange">
-  <img alt="Tests" src="https://img.shields.io/badge/host%20tests-849%20passed-brightgreen">
+  <img alt="Tests" src="https://img.shields.io/badge/host%20tests-854%20passed-brightgreen">
   <img alt="Chip" src="https://img.shields.io/badge/chip-ESP32--S3-lightgrey">
-  <a href="https://git.warppool.org/dvb-projekt/dvb-WarpAxe/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.1.51-7B5CFF"></a>
+  <a href="https://git.warppool.org/dvb-projekt/dvb-WarpAxe/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.1.52-7B5CFF"></a>
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@ crates that run under `cargo test` against a simulated chain and a scripted
 I²C bus, so most of the firmware is tested on a laptop before it touches a
 miner.
 
-> **Status: early (v0.1.51).** It mines 24/7 under WarpTune on five
+> **Status: early (v0.1.52).** It mines 24/7 under WarpTune on five
 > boards, one of each: Bitaxe Gamma (since 25 September), NerdQAxe++ (Rev
 > 6.1, on Stratum V2), NerdOCTAXE-γ (Rev 3.1, 6-phase regulator, since 28
 > September), NerdAxe Gaia and BitForge Nano (since 29 September); since
@@ -64,9 +64,9 @@ miner.
 
 ## Compared with the stock firmware
 
-As of 2026-11-16, against [ESP-Miner/AxeOS](https://github.com/bitaxeorg/ESP-Miner)
+As of 2026-12-02, against [ESP-Miner/AxeOS](https://github.com/bitaxeorg/ESP-Miner)
 v2.15.4, [ESP-Miner-NerdQAxePlus](https://github.com/shufps/ESP-Miner-NerdQAxePlus)
-(NerdOS) v1.1.2 and [ForgeOS](https://github.com/wantclue/forge-os) v1.8
+(NerdOS) v1.1.2 and [ForgeOS](https://github.com/wantclue/forge-os) v1.8.1
 (the BitForge Nano's firmware, built on ESP-Miner), from their source. All three
 move fast; corrections welcome.
 
@@ -314,11 +314,15 @@ back at any time with `GET /api/v1/display/frame`.
   left alone until the next boot or a new clock or voltage. Both clocks
   stop while no work goes out, so a pool outage counts for nothing. On
   a board whose nonce-to-chip attribution has not been seen on a device
-  (the NerdQAxe+, never run; the Naja Duo from v0.1.44 through v0.1.50)
+  (the NerdQAxe+ and the NerdQX Q1373, never run; the Naja Duo from
+  v0.1.44 through v0.1.50)
   the ten minutes are reported in the log and `lastError`, not acted on
   (`Profile::silent_chip_restart`). The Naja Duo restarts like the
-  others since v0.1.51: over 3.5 h on our bench its 3,272 nonces fell
-  cleanly into the two chips' halves of the address bits. The restart
+  others since v0.1.51. Up to v0.1.50 the firmware read the chip from
+  nonce bit 24, as ESP-Miner did; on the BM1373 that bit belongs to the
+  core, and the chip sits in bits 22..16 (ESP-Miner issue #2102). Each
+  chip was then credited with half of both chips' nonces, so a silent
+  chip could not show. Since v0.1.51 each chip gets its own. The restart
   itself is host-tested only on that board, since a silent chip cannot
   be provoked on demand.
   Since v0.1.41 also one hash domain stuck while its chip hashes (the
@@ -415,8 +419,24 @@ back at any time with `GET /api/v1/display/frame`.
   or hundreds of KB no longer fills the internal RAM with copies of it
   (tested against a test pool sending up to 3,000 outputs). Stratum V2 accepts messages up to one
   Noise record, 65,519 bytes (8 KB until v0.1.40).
+- **Share difficulty** (since v0.1.51): a share must meet the difficulty
+  its job came with as well as the current one, on Stratum V1 and V2. A
+  pool on ckpool no longer rejects shares as "difficulty-too-low" after
+  it lowers the difficulty. A job that arrives before the session's first
+  `set_difficulty` takes the current difficulty. A block candidate
+  always goes out, even below the share difficulty.
 - **Fallback pool**: after three failed attempts on the main pool; a probe
-  every five minutes brings it back as soon as the main pool answers.
+  every five minutes brings it back as soon as the main pool sends work;
+  a probe that ends without work doubles the wait, up to 40 minutes.
+  Since v0.1.48 a pool that keeps the connection but sends no new job
+  for ten minutes is left as well, on Stratum V1 and V2
+  ([`docs/19`](docs/19-A-pool-that-keeps-the-connection-and-sends-no-job.md)).
+  Since v0.1.51 a refused certificate no longer moves the miner from a
+  TLS or Stratum V2 main pool to a plain V1 fallback on a public host:
+  it keeps trying the main pool and the chips idle meanwhile (event
+  `pool_held_cert`); the pool line marks such a pool "unencrypted", and
+  the dashboard and the pool settings warn about it
+  ([`docs/25`](docs/25-Unencrypted-fallback-pool.md)).
   Since v0.1.42 a fallback that fails twice in a row no longer keeps the
   miner to itself: both pools are tried in turn until one sends work.
   Since v0.1.43 an attempt made while Wi-Fi is not connected yet does not
@@ -662,6 +682,8 @@ back at any time with `GET /api/v1/display/frame`.
   subtype and TXT items (board, family, asic, asic_count, fw_version), so
   tools that discover Bitaxes that way find it; the router's DHCP sees
   the same name, over Wi-Fi and over the Ethernet HAT.
+- An optional static IPv4 address (address, mask, gateway, DNS) on the
+  Network tab, since v0.1.50 ([`docs/24`](docs/24-Static-IPv4.md)).
 - The network as it is: `ethStatus`, `ethIP`, `ethMAC`, `ethSpeed` and
   `netInterface` (the default route: ethernet, wifi or usb) in
   `/api/system/info`, `net.eth` and `net.active` in `/api/v1/state`; the
@@ -714,7 +736,9 @@ back at any time with `GET /api/v1/display/frame`.
   `overheatTrips` (stops in the last hour), `overheatCause` (hot, a lost
   sensor or a regulator fault), `overheatLatched`, `power_fault` (AxeOS's
   field and wording) with `powerFaultCodes`, `isUsingFallbackStratum` (also as NerdOS's
-  `stratum.usingFallback`),
+  `stratum.usingFallback`), `stratumPlainPublic` (the pool is plain V1
+  on a public host) and `stratumHeldForCert` (the main pool kept after a
+  refused certificate; both since v0.1.51),
   `sharesRejectedReasons`, AxeOS's `coinbaseOutputs`,
   `coinbaseValueTotalSatoshis` and `coinbaseValueUserSatoshis` with
   `coinbaseOwnAddress` (the worker name is an address) and
@@ -880,8 +904,9 @@ back at any time with `GET /api/v1/display/frame`.
 - **Event log** across restarts: the last 32 events (restart with its
   reason, overheat stop with its cause, regulator fault, pool switch,
   update or rollback, silent chip and a chain restart for it, a stuck
-  domain reset, no pool and a pool back, self-test result, board check,
-  found block and its status) with
+  domain reset, no pool and a pool back, a main pool kept after a refused
+  certificate, self-test result, board check, found block and its
+  status) with
   time and uptime, under System, in `/api/v1/state`, `/api/v1/events` and
   in the file. The web UI shows each event's details in its own language;
   the API and the file keep the English text in `d`, with a short code
@@ -994,7 +1019,7 @@ back at any time with `GET /api/v1/display/frame`.
 | BitForge Nano (800) | 2× BM1370 | TPS546 + INA260 | **runs** since 2026-09-29 (ForgeOS's Medium preset 525 MHz / 1150 mV: 2.19 TH/s at 43–45 W; 625 MHz / 1160 mV: 2.53 TH/s at 37–38 A, just below ForgeOS v1.7's Power preset of 636 MHz / 1160 mV (610 MHz / 1200 mV since v1.8)); taken on the first start since v0.1.35 (its PCA9544 mux and INA260 exist on no other board); since v0.1.36 its regulator limits (38 / 40 A, 13.5 V input) and chip diode scale are ForgeOS's ([`docs/08`](docs/08-Temperature-stop-limits-against-the-stock-firmware.md)) |
 | Bitaxe Gamma Duo (650) | 2× BM1370 | TPS546 | profile; runs at a user's since 2026-09-30 (v0.1.10), not on our bench; free clock values with `?oc` as on the Gamma |
 | Bitaxe Gamma Turbo (801) | 2× BM1370 | 2× TPS546 | profile; runs at a user's since 2026-10-01 (v0.1.11), not on our bench (a pair at 850 MHz / 1250 mV under AXP90 coolers; both chips' diodes read since v0.1.42, the start without a false overheat stop since v0.1.43, the diodes counted only once the chips run since v0.1.44); free clock values with `?oc` as on the Gamma |
-| Bitaxe Naja Duo (1201) | 2× BM1373 | 2× TPS546 (two domains) | **runs** since 2026-11-12 (v0.1.44, on our bench; marked tested in the web UI since v0.1.51); the chips come up with ESP-Miner's BM1373 init (3 MBaud, the IO strength for the end of each voltage domain), the same init at 1 MBaud and NerdOS's behind it as fallbacks (`chipInit`), the chip's 6904 small cores (counted from the core grid since v0.1.51; both chips' counters read about 6900, as the Gaia's) and a 50 °C fan target; one silent chip restarts the chain as on the other boards since v0.1.51 (reported only before that, until the nonce-to-chip attribution had been seen on our bench); the self-test reads both regulator phases; AxeOS's display rotation taken over the right way up since v0.1.44; clock options up to 550 MHz and the core voltage capped at 1120 mV since v0.1.45 (WarpTune's Max ceiling; a higher stored voltage is set to 1120 mV at start); free values up to 600 MHz, the maker's documented overclock (600 MHz / 1120 mV; on our bench it ran 2.6 h, with the regulator at 84 °C without a rear fan) |
+| Bitaxe Naja Duo (1201) | 2× BM1373 | 2× TPS546 (two domains) | **runs** since 2026-11-12 (v0.1.44, on our bench; marked tested in the web UI since v0.1.51); the chips come up with ESP-Miner's BM1373 init (3 MBaud, the IO strength for the end of each voltage domain), the same init at 1 MBaud and NerdOS's behind it as fallbacks (`chipInit`), the chip's 6904 small cores (counted from the core grid since v0.1.51; both chips' counters read about 6900, as the Gaia's) and a 50 °C fan target; one silent chip restarts the chain as on the other boards since v0.1.51 (reported only before that; since v0.1.51 the chip is read from nonce bits 22..16, where the BM1373 puts it, not from bit 24); the self-test reads both regulator phases; AxeOS's display rotation taken over the right way up since v0.1.44; clock options up to 550 MHz and the core voltage capped at 1120 mV since v0.1.45 (WarpTune's Max ceiling; a higher stored voltage is set to 1120 mV at start); free values up to 600 MHz, the maker's documented overclock (600 MHz / 1120 mV; on our bench it ran 2.6 h, with the regulator at 84 °C without a rear fan) |
 | Bitaxe Gamma Hex (1300) | 6× BM1370 | 4× TPS546 (two domains) | profile only, not run yet; only the EMC2103's diode 2 is read as the chip temperature (ESP-Miner also acts on diode 1: to be settled before its first run) |
 | NerdAxe Gamma | 1× BM1370 | TPS546 | profile only, not run yet |
 | NerdAxe Gaia | 1× BM1373 | TPS546 (12 V) | **runs** since 2026-09-29; at 420 MHz / 960 mV the pool counts 102% of the expected rate, as with its stock firmware, but the core then draws 31–33 A against the regulator's 33 A limit, so ours runs at 380 MHz / 960 mV (31 A); clock and voltage capped at 420 MHz / 970 mV; since v0.1.16 its regulator runs in the range the board is strapped for (0.5–1.5 V); taken on the first start since v0.1.35 (TPS546 and EMC2101 on the Nerd pins with 12 V at the regulator; the same parts at 5 V are a NerdAxe Gamma) |
@@ -1214,7 +1239,7 @@ and merged there.
 | `crates/axeos`, `crates/cgminer` | AxeOS- and cgminer-compatible devices on top of the simulator, for testing tuners |
 | `crates/scenarios` | WarpTune's tuning loop, in-process, against the simulated devices (git dependency on dvb-WarpPool) |
 | `firmware/warpaxe` | the ESP32-S3 firmware: Wi-Fi and USB networking, Stratum, miner, board, web UI, display, updates |
-| `tools/` | font and splash generators, display preview, flash backup, release script |
+| `tools/` | font and splash generators, display preview, flash backup, release script with its image checks (printf formats, stack realignment) |
 
 Run the simulated AxeOS device, for example to test a tuner:
 
@@ -1244,7 +1269,8 @@ curl -s -X POST -d '{"board":{"SilentVrShutdown":{"above_hz":600000000}}}' http:
   Bitaxe Naja Duo, ESP-Miner's own board, gets ESP-Miner's by default,
   with the `chipInit` setting (`espminer`, `espminer-1m`, `nerdos`) to
   pick one by hand and a fallback down that list when a chain does not
-  come up;
+  come up; also where the BM1373 puts the chip in the nonce (bits
+  22..16) and its 6904 small cores, counted from the core grid;
 - [`docs/06-Devkit-S3-SHA-Peripheral.md`](docs/06-Devkit-S3-SHA-Peripheral.md)
   — the T-Display-S3's SHA peripheral measured cycle by cycle, and how
   writing the next block while the engine runs took the devkit from
