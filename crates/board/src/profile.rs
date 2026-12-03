@@ -567,6 +567,16 @@ impl Profile {
         }
     }
 
+    /// Whether the fan runs on an EMC2101 (one, or the Nano's two): the
+    /// boards whose stored fan percentages moved to the real duty in
+    /// v0.1.53 (`emc2101::duty_of_legacy_percent`).
+    pub fn fan_on_emc2101(&self) -> bool {
+        matches!(
+            self.thermal,
+            Thermal::Emc2101(_) | Thermal::DualEmc2101Mux { .. }
+        )
+    }
+
     /// The EMC2103 setup, if the board has one.
     pub fn emc2103(&self) -> Option<emc2103::Config> {
         match self.thermal {
