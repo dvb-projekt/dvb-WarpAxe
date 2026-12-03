@@ -6,6 +6,21 @@
 //! Apache-2.0); this module holds what is board-specific: the diode
 //! tuning per board, the fan as a percentage, and an open or shorted
 //! diode as a fault instead of a temperature.
+//!
+//! The CTF2301B (Sensylink) sits in the EMC2101's place on some boards,
+//! the StarMiner among them. Its datasheet ("CTF2301B Advanced Datasheet
+//! V1.0", 2023-06-27) shows an LM63/LM96163 register map, not the
+//! EMC2101's: the same address, temperature (0x00, 0x01/0x10), status,
+//! configuration, tach and fan-setting registers, but no EMC2101 ideality
+//! (0x17) or beta (0x18) register; its own are 0x34 (NC) and 0x30 (beta,
+//! TruTCRIT). The `emc2101` crate refuses its ID, so it is driven here
+//! register by register. This driver leaves its diode registers at their
+//! power-up values (0x30 = 0x82: TruTCRIT on, beta auto; 0x34 = 0x00), as
+//! every released StarMiner firmware does (they treat the part as an
+//! EMC2101, so their 0x17/0x18 writes go nowhere) and read a plausible
+//! chip temperature. With the unreleased StarMiner source's 0x30 = 0x00 /
+//! 0x34 = 0x08 one board read 105 °C with the chip at room temperature
+//! (2026-11-21); whether these defaults fix that is what this build tests.
 
 use bounded_integer::BoundedU8;
 use emc2101::{BetaCompensation, PwmClock, EMC2101};
@@ -25,6 +40,8 @@ const PWM_F_POWER_ON: u8 = 0x17;
 /// (issue #1927): the fan ran up to 1.37× the duty shown and was at full
 /// duty from 73 %.
 pub const FAN_FULL_SCALE: u8 = 2 * PWM_F_POWER_ON;
+/// The highest fan setting the six-bit register holds (both parts).
+const FAN_SETTING_MAX: u8 = 63;
 /// The fan step a percentage gave up to v0.1.52: onto 0–63, rounded down.
 pub const LEGACY_FAN_STEPS: u8 = 63;
 /// Configuration register (datasheet §6.5) as the init leaves it: only
@@ -38,6 +55,22 @@ const REG_CONFIG: u8 = 0x03;
 /// Product ID register; EMC2101 0x16, EMC2101-R 0x28 (the crate's own list).
 const REG_PRODUCT_ID: u8 = 0xFD;
 const PRODUCT_IDS: [u8; 2] = [0x16, 0x28];
+/// CTF2301B chip and manufacturer ID registers and their values (the
+/// StarMiner fork's `EMC2101.h`).
+const REG_CTF_CHIP_ID: u8 = 0xFE;
+const REG_CTF_MFG_ID: u8 = 0xFF;
+const CTF_CHIP_ID: u8 = 0x41;
+const CTF_MFG_ID: u8 = 0x59;
+/// Registers both parts share in compatibility mode.
+const REG_INTERNAL_TEMP: u8 = 0x00;
+const REG_EXT_TEMP_MSB: u8 = 0x01;
+const REG_EXT_TEMP_LSB: u8 = 0x10;
+const REG_TACH_LSB: u8 = 0x46;
+const REG_TACH_MSB: u8 = 0x47;
+const REG_FAN_SETTING: u8 = 0x4C;
+/// PWM Frequency (PWM_F): the number of base clocks in half a PWM
+/// period, so the fan setting reaches 100 % duty at 2 · PWM_F.
+const REG_PWM_F: u8 = 0x4D;
 /// Fan Configuration (§6.16) as the init leaves it: PROG (fan setting
 /// written directly), 360 kHz base clock, not inverted, TACH_M 11
 /// (ignored at 360 kHz, Note 6.2). With PROG set here the crate's
@@ -97,8 +130,21 @@ enum State<I: I2c> {
     Bus(I),
     /// The crate's driver, after a successful init.
     Ready(EMC2101<I>),
+    /// A CTF2301B, after a successful init: driven register by register,
+    /// with the fan step that gives 100 % duty (2 · PWM_F, read at init).
+    Ctf(I, u8),
     /// An init failed (or ran once already); the bus is gone with it.
     Failed,
+}
+
+/// The CTF2301B fan step that gives 100 % duty for a PWM_F value:
+/// 2 · PWM_F, within the six-bit fan setting. A PWM_F of 0 (no valid
+/// period) keeps the plain 63.
+fn ctf_fan_full_scale(pwm_f: u8) -> u8 {
+    match pwm_f & 0x1F {
+        0 => FAN_SETTING_MAX,
+        f => (2 * f).min(FAN_SETTING_MAX),
+    }
 }
 
 /// The driver: the bus until [`init`](Self::init), the crate's driver
@@ -157,6 +203,18 @@ impl<I: I2c> Emc2101<I> {
         };
         // The part first, before anything is written: with a wrong board
         // choice another chip may sit at this address (as up to v0.1.45).
+        // The CTF2301B first, by its own registers, as the StarMiner's
+        // fork tells the two apart (an EMC2101 reads its manufacturer,
+        // 0x5D, and revision there): what it answers at 0xFD is unknown.
+        let mut chip = [0u8];
+        let mut mfg = [0u8];
+        bus.write_read(ADDR, &[REG_CTF_CHIP_ID], &mut chip)
+            .map_err(Error::Bus)?;
+        bus.write_read(ADDR, &[REG_CTF_MFG_ID], &mut mfg)
+            .map_err(Error::Bus)?;
+        if (chip[0], mfg[0]) == (CTF_CHIP_ID, CTF_MFG_ID) {
+            return self.init_ctf(bus);
+        }
         let mut id = [0u8];
         bus.write_read(ADDR, &[REG_PRODUCT_ID], &mut id)
             .map_err(Error::Bus)?;
@@ -183,6 +241,57 @@ impl<I: I2c> Emc2101<I> {
         Ok(())
     }
 
+    /// The CTF2301B's init: Configuration and Fan Configuration written
+    /// as for the EMC2101 (as the released StarMiner firmware's EMC2101
+    /// init writes them: 0x03 = 0x04, tach input; 0x4A = 0x23, direct
+    /// fan setting), nothing else. The diode registers 0x30/0x34 and the
+    /// critical limit 0x19/0x21 (110 °C, which forces the fan to full)
+    /// keep their power-up values.
+    ///
+    /// The fan's full scale is read from PWM_F (0x4D), not assumed: duty
+    /// = fan setting / (2 · PWM_F), and at the power-up 0x17 that is 100 %
+    /// from step 46. Mapped onto 0–63 instead, the fan ran up to 1.37×
+    /// the duty shown and saturated from 73 % (the same defect as
+    /// ESP-Miner issue #1927 for the EMC2101). A failed read of it falls
+    /// back to the power-up 0x17 instead of failing the init: one bus
+    /// hiccup there must not leave the board without its fan chip.
+    fn init_ctf(&mut self, mut bus: I) -> Result<(), Error<I::Error>> {
+        bus.write(ADDR, &[REG_CONFIG, CONFIG]).map_err(Error::Bus)?;
+        bus.write(ADDR, &[REG_FAN_CONFIG, FAN_CONFIG])
+            .map_err(Error::Bus)?;
+        let pwm_f = Self::ctf_read(&mut bus, REG_PWM_F).unwrap_or(PWM_F_POWER_ON);
+        let full = ctf_fan_full_scale(pwm_f);
+        self.state = State::Ctf(bus, full);
+        Ok(())
+    }
+
+    /// Whether the part found at init is a CTF2301B.
+    pub fn is_ctf2301b(&self) -> bool {
+        matches!(self.state, State::Ctf(..))
+    }
+
+    /// For a CTF2301B, its registers 0x00-0x4F and 0xFD-0xFF as they read
+    /// now, for the log (what the part holds on this board). `None` for an
+    /// EMC2101. Reading may clear latched status bits, nothing else.
+    pub fn ctf_dump(&mut self) -> Option<Result<[u8; 0x53], Error<I::Error>>> {
+        let State::Ctf(bus, _) = &mut self.state else {
+            return None;
+        };
+        let mut out = [0u8; 0x53];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let reg = if i < 0x50 {
+                i as u8
+            } else {
+                0xFD + (i - 0x50) as u8
+            };
+            match Self::ctf_read(bus, reg) {
+                Ok(v) => *slot = v,
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        Some(Ok(out))
+    }
+
     fn dev(&mut self) -> Result<&mut EMC2101<I>, Error<I::Error>> {
         match &mut self.state {
             State::Ready(dev) => Ok(dev),
@@ -190,8 +299,22 @@ impl<I: I2c> Emc2101<I> {
         }
     }
 
-    /// Fan duty, 0–100 %, onto the steps that change the duty (0–46).
+    fn ctf_read(bus: &mut I, reg: u8) -> Result<u8, Error<I::Error>> {
+        let mut v = [0u8];
+        bus.write_read(ADDR, &[reg], &mut v).map_err(Error::Bus)?;
+        Ok(v[0])
+    }
+
+    /// Fan duty, 0–100 %, onto the steps that change the duty: 0–46 on
+    /// the EMC2101 (the PWM_F the init writes), 0–2 · PWM_F as read at
+    /// init on the CTF2301B.
     pub fn set_fan_percent(&mut self, percent: u8) -> Result<(), Error<I::Error>> {
+        if let State::Ctf(bus, full) = &mut self.state {
+            let step = fan_step(percent, *full);
+            return bus
+                .write(ADDR, &[REG_FAN_SETTING, step])
+                .map_err(Error::Bus);
+        }
         let step = BoundedU8::new(fan_step(percent, FAN_FULL_SCALE)).ok_or(Error::OutOfRange)?;
         self.dev()?.set_fan_power(step).map_err(map)?;
         Ok(())
@@ -199,13 +322,33 @@ impl<I: I2c> Emc2101<I> {
 
     /// Fan speed from the tach input; 0 when the fan does not turn.
     pub fn fan_rpm(&mut self) -> Result<u16, Error<I::Error>> {
+        if let State::Ctf(bus, _) = &mut self.state {
+            // LSB first: it latches the MSB (as on the EMC2101).
+            let lsb = Self::ctf_read(bus, REG_TACH_LSB)?;
+            let msb = Self::ctf_read(bus, REG_TACH_MSB)?;
+            let count = u16::from_be_bytes([msb, lsb]);
+            return Ok(if count == 0 || count == 0xFFFF {
+                0
+            } else {
+                (5_400_000 / u32::from(count)).min(u32::from(u16::MAX)) as u16
+            });
+        }
         self.dev()?.fan_rpm().map_err(map)
     }
 
     /// The diode temperature, °C, with the board offset applied. An open
     /// or shorted diode is a fault, not a value.
     pub fn external_temp_c(&mut self) -> Result<f32, Error<I::Error>> {
-        let c = self.dev()?.temp_external_precise().map_err(map)?;
+        let c = if let State::Ctf(bus, _) = &mut self.state {
+            // MSB first: it latches the LSB. Two's complement, eighths of
+            // a degree in the top 11 bits (datasheet: signed remote
+            // temperature, 0.125 °C unless 0x45 STFBE is set).
+            let msb = Self::ctf_read(bus, REG_EXT_TEMP_MSB)?;
+            let lsb = Self::ctf_read(bus, REG_EXT_TEMP_LSB)?;
+            f32::from(i16::from_be_bytes([msb, lsb]) >> 5) / 8.0
+        } else {
+            self.dev()?.temp_external_precise().map_err(map)?
+        };
         if c >= FAULT_FROM_C {
             return Err(Error::SensorFault);
         }
@@ -214,6 +357,9 @@ impl<I: I2c> Emc2101<I> {
 
     /// The controller's own die temperature, °C.
     pub fn internal_temp_c(&mut self) -> Result<i8, Error<I::Error>> {
+        if let State::Ctf(bus, _) = &mut self.state {
+            return Ok(Self::ctf_read(bus, REG_INTERNAL_TEMP)? as i8);
+        }
         self.dev()?.temp_internal().map_err(map)
     }
 }
@@ -234,6 +380,8 @@ mod tests {
     /// crate's steps (which find nothing to change), then the diode.
     fn init_script(ideality: u8) -> Vec<Tx> {
         vec![
+            get(0xFE, 0x5D), // not a CTF2301B: SMSC's manufacturer id
+            get(0xFF, 0x02),
             get(0xFD, 0x16), // product id, before any write
             put(0x03, 0x04), // Configuration: ALT_TCH only
             put(0x4A, 0x23), // Fan Config: PROG, 360 kHz, TACH_M 11
@@ -271,11 +419,87 @@ mod tests {
 
     #[test]
     fn wrong_part_id_is_an_error_and_nothing_works_after() {
-        // Nothing is written to a part that is not an EMC2101.
-        let script = vec![get(0xFD, 0x00)];
+        // Nothing is written to a part that is not an EMC2101 (or a
+        // CTF2301B).
+        let script = vec![get(0xFE, 0x00), get(0xFF, 0x00), get(0xFD, 0x00)];
         let mut s = Emc2101::new(Bus::new(script), Config::BM1370_DIODE);
         assert_eq!(s.init(), Err(Error::WrongDevice));
         assert_eq!(s.fan_rpm(), Err(Error::WrongDevice));
+    }
+
+    /// A CTF2301B: told apart by 0xFE/0xFF, Configuration and Fan
+    /// Configuration written as for the EMC2101 and nothing else (its
+    /// diode and critical-limit registers keep their power-up values),
+    /// then fan, tach and temperature on the shared registers.
+    #[test]
+    fn a_ctf2301b_keeps_its_diode_defaults() {
+        let script = vec![
+            get(0xFE, 0x41),
+            get(0xFF, 0x59),
+            put(0x03, 0x04),
+            put(0x4A, 0x23),
+            get(0x4D, 0x17), // PWM_F at power-up: full duty from step 46
+            put(0x4C, 46),
+            put(0x4C, 23),
+            put(0x4C, 0),
+            get(0x46, 0xD0),
+            get(0x47, 0x07), // 2000 counts
+            get(0x01, 0x3A),
+            get(0x10, 0x20), // 58.125 °C
+            get(0x01, 0x7F),
+            get(0x10, 0xE0), // 127.875 °C: open diode
+            get(0x00, 0x1A), // die 26 °C
+            get(0x46, 0xFF),
+            get(0x47, 0xFF), // stalled
+        ];
+        let mut s = Emc2101::new(Bus::new(script), Config::BM1370_DIODE);
+        s.init().unwrap();
+        assert!(s.is_ctf2301b());
+        for p in [100, 50, 0] {
+            s.set_fan_percent(p).unwrap();
+        }
+        assert_eq!(s.fan_rpm().unwrap(), 2700);
+        assert!((s.external_temp_c().unwrap() - 58.125).abs() < 1e-6);
+        assert_eq!(s.external_temp_c(), Err(Error::SensorFault));
+        assert_eq!(s.internal_temp_c().unwrap(), 26);
+        assert_eq!(s.fan_rpm().unwrap(), 0);
+    }
+
+    /// The CTF2301B's full scale follows PWM_F; a zero (or the unused
+    /// high bits) never makes it more than the six-bit 63.
+    #[test]
+    fn the_ctf2301b_fan_scale_follows_pwm_f() {
+        assert_eq!(ctf_fan_full_scale(0x17), 46);
+        assert_eq!(ctf_fan_full_scale(0x1F), 62);
+        assert_eq!(ctf_fan_full_scale(0x01), 2);
+        assert_eq!(ctf_fan_full_scale(0x00), 63);
+        assert_eq!(ctf_fan_full_scale(0xF7), 46);
+    }
+
+    /// A PWM_F read the part does not acknowledge: the init still
+    /// succeeds and the fan maps onto the power-up full scale, 46.
+    #[test]
+    fn a_failed_pwm_f_read_keeps_the_power_up_scale() {
+        let script = vec![
+            get(0xFE, 0x41),
+            get(0xFF, 0x59),
+            put(0x03, 0x04),
+            put(0x4A, 0x23),
+            Tx::Nack(ADDR, vec![0x4D]),
+            put(0x4C, 46),
+        ];
+        let mut s = Emc2101::new(Bus::new(script), Config::BM1370_DIODE);
+        s.init().unwrap();
+        assert!(s.is_ctf2301b());
+        s.set_fan_percent(100).unwrap();
+    }
+
+    /// Neither an EMC2101 nor a CTF2301B: nothing written.
+    #[test]
+    fn another_part_is_still_refused() {
+        let script = vec![get(0xFE, 0x5D), get(0xFF, 0x01), get(0xFD, 0x00)];
+        let mut s = Emc2101::new(Bus::new(script), Config::BM1370_DIODE);
+        assert_eq!(s.init(), Err(Error::WrongDevice));
     }
 
     /// One bus error in the init leaves this driver `WrongDevice` for
@@ -284,7 +508,8 @@ mod tests {
     #[test]
     fn a_failed_init_is_final_and_a_fresh_driver_retries() {
         let mut s = Emc2101::new(
-            Bus::new(vec![Tx::Nack(ADDR, vec![0xFD])]),
+            // The first read of this branch's init: the manufacturer id.
+            Bus::new(vec![Tx::Nack(ADDR, vec![0xFE])]),
             Config::BM1370_DIODE,
         );
         assert!(matches!(s.init(), Err(Error::Bus(_))));
