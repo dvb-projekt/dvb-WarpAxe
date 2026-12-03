@@ -1593,12 +1593,18 @@ pub fn undetected_for(candidates: &[&Profile]) -> &'static Profile {
             Display::Ssd1306 { .. } => p.i2c,
             _ => None,
         };
-        (p.display, p.display_flip, bus)
+        (p.display, bus)
     };
-    let same = |p: &Profile| key(p) == key(first);
-    if !candidates.iter().all(|p| same(p)) {
+    if !candidates.iter().all(|p| key(p) == key(first)) {
         return &UNDETECTED;
     }
+    // One display, turned either way among the candidates (a Gamma and
+    // the StarMiner, refused on a Gamma bus without a VIN reading): shown
+    // unturned rather than dark, so the hotspot password can be read.
+    let flip = candidates
+        .iter()
+        .all(|p| p.display_flip == first.display_flip)
+        && first.display_flip;
     [
         &UNDETECTED_LCD_FLIPPED,
         &UNDETECTED_LCD,
@@ -1606,7 +1612,7 @@ pub fn undetected_for(candidates: &[&Profile]) -> &'static Profile {
         &UNDETECTED_OLED_BITAXE_FLIPPED,
     ]
     .into_iter()
-    .find(|u| same(u))
+    .find(|u| key(u) == key(first) && u.display_flip == flip)
     .unwrap_or(&UNDETECTED)
 }
 
@@ -1634,6 +1640,15 @@ pub const ALL: &[Profile] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_display_turned_either_way_among_the_candidates_is_shown_unturned() {
+        let u = undetected_for(&[&BITAXE_GAMMA, &BITAXE_STARMINER]);
+        assert_eq!(u.display, BITAXE_GAMMA.display);
+        assert!(!u.display_flip);
+        assert!(undetected_for(&[&BITAXE_STARMINER]).display_flip);
+        assert!(!undetected_for(&[&BITAXE_GAMMA]).display_flip);
+    }
+
     #[test]
     fn the_starminer_keeps_its_fan_percentages() {
         // Fan on an EMC2101 (or its CTF2301B stand-in) on both, but only
