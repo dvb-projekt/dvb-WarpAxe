@@ -1492,7 +1492,11 @@ pub fn migrate_fan_scale(profile: &warpaxe_board::Profile) {
     fixed.min_fan_speed = lowest;
     fixed.fan_scale = FAN_FULL_SCALE;
     if let Err(e) = save(&fixed) {
+        // Not stored: the fan still gets the converted duty on this boot
+        // (the old percentages on the new scale would give it less air),
+        // and the next boot converts the stored values again.
         log::warn!("config: saving the fan duty failed: {e}");
+        *CONFIG.lock().unwrap() = Some(fixed);
     }
 }
 
