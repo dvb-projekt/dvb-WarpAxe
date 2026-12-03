@@ -1450,6 +1450,44 @@ pub fn migrate(profile: &warpaxe_board::Profile) {
     }
 }
 
+/// v0.1.53: on an EMC2101 board the fan percentage now is the duty the
+/// fan gets (0–46 fan steps, `warpaxe_board::emc2101`); up to v0.1.52 it
+/// was mapped onto 0–63 and the fan ran up to 1.37× the duty shown. The
+/// stored manual duty and the PID's lowest duty move once to the
+/// percentage that drives the same fan step, so the fan turns as fast
+/// as before the update (in manual mode nothing else would make up for
+/// less air: ESP-Miner issue #1927). Values taken from AxeOS or ForgeOS
+/// at the first start were on the old mapping too and move the same way.
+/// Keyed by a marker in NVS, on the board this start runs (also a first
+/// start's, not yet verified: the move only ever raises a percentage, so
+/// a wrong guess gives more air, never less).
+pub fn migrate_fan_scale(profile: &warpaxe_board::Profile) {
+    const KEY: &str = "mig_fan46";
+    if !profile.fan_on_emc2101() || nvs_get_str(KEY, 8).is_some() {
+        return;
+    }
+    let cfg = get();
+    let manual = warpaxe_board::emc2101::duty_of_legacy_percent(cfg.fanspeed);
+    let lowest = warpaxe_board::emc2101::duty_of_legacy_percent(cfg.min_fan_speed);
+    if (manual, lowest) != (cfg.fanspeed, cfg.min_fan_speed) {
+        log::warn!(
+            "config: fan duty now as the fan gets it (v0.1.53): manual {} → {manual} %, lowest {} → {lowest} %, the same fan speed as before",
+            cfg.fanspeed,
+            cfg.min_fan_speed
+        );
+        let mut fixed = cfg;
+        fixed.fanspeed = manual;
+        fixed.min_fan_speed = lowest;
+        if let Err(e) = save(&fixed) {
+            log::warn!("config: saving the fan duty failed: {e}");
+            return;
+        }
+    }
+    if let Err(e) = nvs_set_str(KEY, "1") {
+        log::warn!("config: marking the fan-duty move failed: {e}");
+    }
+}
+
 /// The board the chips have been counted on (`board::verify_choice`):
 /// its profile name, or `None` until a first start passed. A `boardModel`
 /// that is not this name starts cautiously and is checked against the

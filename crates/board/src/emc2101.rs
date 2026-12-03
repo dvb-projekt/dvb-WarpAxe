@@ -19,8 +19,14 @@ pub const ADDR: u8 = 0x4C;
 /// clock that is 360 kHz / (2 · 23) ≈ 7.8 kHz, the frequency the Bitaxe
 /// firmware has always run its fan at. Full duty from fan step 46.
 const PWM_F_POWER_ON: u8 = 0x17;
-/// The highest fan step; the percentage maps onto 0–63.
-const FAN_STEPS: u16 = 63;
+/// The fan step that gives 100 % duty: duty = fan setting / (2 · PWM_F)
+/// (datasheet §6.17), so 46 at the PWM_F the init writes. Up to v0.1.52
+/// the percentage was mapped onto 0–63, as ESP-Miner does to this day
+/// (issue #1927): the fan ran up to 1.37× the duty shown and was at full
+/// duty from 73 %.
+const FAN_FULL_SCALE: u8 = 2 * PWM_F_POWER_ON;
+/// The fan step a percentage gave up to v0.1.52: onto 0–63, rounded down.
+const LEGACY_FAN_STEPS: u16 = 63;
 /// Configuration register (datasheet §6.5) as the init leaves it: only
 /// ALT_TCH set (ALERT/TACH pin as tach input). Written whole, so a
 /// STANDBY, FAN_STANDBY, DAC or other bit a previous firmware left set
@@ -110,6 +116,22 @@ fn map<E>(e: emc2101::Error<E>) -> Error<E> {
     }
 }
 
+/// The fan step for a duty of `percent` (clamped to 100) when step
+/// `full` gives 100 %: rounded to the nearest step.
+fn fan_step(percent: u8, full: u8) -> u8 {
+    ((u16::from(percent.min(100)) * u16::from(full) + 50) / 100) as u8
+}
+
+/// A fan percentage stored under v0.1.52 or earlier (or taken from
+/// AxeOS or ForgeOS, which map onto 0–63 too), as the duty it really
+/// gave: the percentage that now drives the same fan step, so the fan
+/// turns as fast as before the update. 25 → 33, 50 → 67, 74 and up →
+/// 100. Once per device (`config::migrate`).
+pub fn duty_of_legacy_percent(legacy: u8) -> u8 {
+    let step = (u16::from(legacy.min(100)) * LEGACY_FAN_STEPS / 100).min(u16::from(FAN_FULL_SCALE));
+    ((step * 100 + u16::from(FAN_FULL_SCALE) / 2) / u16::from(FAN_FULL_SCALE)) as u8
+}
+
 impl<I: I2c> Emc2101<I> {
     /// Wrap the bus; nothing is sent until [`init`](Self::init).
     pub fn new(bus: I, cfg: Config) -> Self {
@@ -167,10 +189,9 @@ impl<I: I2c> Emc2101<I> {
         }
     }
 
-    /// Fan duty, 0–100 %, onto the 64 fan steps.
+    /// Fan duty, 0–100 %, onto the steps that change the duty (0–46).
     pub fn set_fan_percent(&mut self, percent: u8) -> Result<(), Error<I::Error>> {
-        let step = (u16::from(percent.min(100)) * FAN_STEPS / 100) as u8;
-        let step = BoundedU8::new(step).ok_or(Error::OutOfRange)?;
+        let step = BoundedU8::new(fan_step(percent, FAN_FULL_SCALE)).ok_or(Error::OutOfRange)?;
         self.dev()?.set_fan_power(step).map_err(map)?;
         Ok(())
     }
@@ -287,22 +308,43 @@ mod tests {
     }
 
     /// Fan Config is read on the first fan write only; after that each
-    /// percentage is one write of the fan setting.
+    /// percentage is one write of the fan setting, on the 0–46 that
+    /// change the duty at PWM_F 0x17.
     #[test]
-    fn fan_percent_maps_to_63_steps() {
+    fn fan_percent_maps_onto_the_full_scale_46() {
         let mut s = ready(
             vec![
                 get(0x4A, 0x23), // once: PROG set, Look-Up Table off
-                put(0x4C, 63),
-                put(0x4C, 31),
+                put(0x4C, 46),
+                put(0x4C, 23),
                 put(0x4C, 0),
-                put(0x4C, 63),
+                put(0x4C, 46),
             ],
             Config::BM1370_DIODE,
         );
         for p in [100, 50, 0, 200] {
             s.set_fan_percent(p).unwrap();
         }
+    }
+
+    /// Every percentage stored under the old mapping moves to one that
+    /// drives the very same fan step: the update changes the number shown,
+    /// never the fan.
+    #[test]
+    fn a_legacy_percentage_keeps_its_fan_step() {
+        for legacy in 0..=255u8 {
+            let old_step = (u16::from(legacy.min(100)) * 63 / 100).min(46) as u8;
+            let now = duty_of_legacy_percent(legacy);
+            assert!(now <= 100, "{legacy} → {now}");
+            assert_eq!(fan_step(now, FAN_FULL_SCALE), old_step, "{legacy} → {now}");
+        }
+        assert_eq!(duty_of_legacy_percent(25), 33);
+        assert_eq!(duty_of_legacy_percent(35), 48);
+        assert_eq!(duty_of_legacy_percent(50), 67);
+        assert_eq!(duty_of_legacy_percent(73), 98);
+        assert_eq!(duty_of_legacy_percent(74), 100);
+        assert_eq!(duty_of_legacy_percent(100), 100);
+        assert_eq!(duty_of_legacy_percent(0), 0);
     }
 
     #[test]
