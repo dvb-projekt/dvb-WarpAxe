@@ -1480,6 +1480,15 @@ pub fn migrate_fan_scale(profile: &warpaxe_board::Profile) {
     if !profile.fan_on_emc2101() || cfg.fan_scale == FAN_FULL_SCALE {
         return;
     }
+    if !profile.fan_percent_legacy_scale() {
+        // The StarMiner's percentages are on the new scale already.
+        let mut marked = cfg;
+        marked.fan_scale = FAN_FULL_SCALE;
+        if let Err(e) = save(&marked) {
+            log::warn!("config: saving the fan scale mark failed: {e}");
+        }
+        return;
+    }
     let manual = duty_of_legacy_percent(cfg.fanspeed);
     let lowest = duty_of_legacy_percent(cfg.min_fan_speed);
     log::warn!(

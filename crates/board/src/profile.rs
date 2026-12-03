@@ -577,6 +577,17 @@ impl Profile {
         )
     }
 
+    /// Whether the stored fan percentages are still on the 0–63 scale of
+    /// v0.1.52 and earlier when no `fanScale` mark says otherwise: every
+    /// EMC2101 board but the StarMiner. Its fan chip, a CTF2301B, has
+    /// been driven onto 2 · PWM_F since its test builds 29c051b and
+    /// 564c1a7 (`emc2101::Emc2101::set_fan_percent`), and no release ran
+    /// it before; converting its percentages would raise them a second
+    /// time. Its mark is set without touching them.
+    pub fn fan_percent_legacy_scale(&self) -> bool {
+        self.fan_on_emc2101() && self.name != BITAXE_STARMINER.name
+    }
+
     /// The EMC2103 setup, if the board has one.
     pub fn emc2103(&self) -> Option<emc2103::Config> {
         match self.thermal {
@@ -739,6 +750,25 @@ pub const BITAXE_GAMMA_TURBO: Profile = Profile {
     abs_max_frequency_mhz: 0,
     abs_min_core_mv: 1000,
     abs_max_core_mv: 1250,
+    ..BITAXE_GAMMA
+};
+
+/// StarMiner (awxhw/StarMiner, "bitaxeGamma601a", CERN-OHL-S): a Bitaxe
+/// Gamma for a 12 V supply. Its ESP-Miner fork stores board version
+/// "601a" and family `GammaV2`: one BM1370, EMC2101 with the Gamma's
+/// diode values (ideality 0x24, beta 0x00), one TPS546 with a 12 V input
+/// window ([`tps546::Config::STARMINER_12V`]), 40 W, +5 W offset. The
+/// Gamma's parts on the Gamma's pins: only the regulator's input reading
+/// tells the two apart. Never run on WarpAxe yet (a user offered to test,
+/// 2026-11-20).
+pub const BITAXE_STARMINER: Profile = Profile {
+    name: "bitaxe-starminer",
+    model: "StarMiner (Gamma 601a, 12 V)",
+    vr: Vr::Tps546(tps546::Config::STARMINER_12V),
+    nominal_voltage_v: 12,
+    // Its OLED is mounted the other way round: upside down with the
+    // Gamma's orientation (Larry's StarMiner, 2026-11-21).
+    display_flip: true,
     ..BITAXE_GAMMA
 };
 
@@ -1536,6 +1566,15 @@ pub const UNDETECTED_OLED_BITAXE: Profile = Profile {
     ..UNDETECTED
 };
 
+/// [`UNDETECTED_OLED_BITAXE`] turned over, for a Bitaxe-type carrier
+/// whose OLED is mounted the other way round (the StarMiner): without
+/// it a pending StarMiner ran with no display and no bus at all, dark
+/// and fan untouched while it waited for the board choice (2026-11-23).
+pub const UNDETECTED_OLED_BITAXE_FLIPPED: Profile = Profile {
+    display_flip: true,
+    ..UNDETECTED_OLED_BITAXE
+};
+
 /// The profile to run on while the owner chooses between `candidates`:
 /// [`UNDETECTED`] with their display when they all share one (display,
 /// its bus and orientation), so the setup hotspot's password is shown;
@@ -1562,6 +1601,7 @@ pub fn undetected_for(candidates: &[&Profile]) -> &'static Profile {
         &UNDETECTED_LCD_FLIPPED,
         &UNDETECTED_LCD,
         &UNDETECTED_OLED_BITAXE,
+        &UNDETECTED_OLED_BITAXE_FLIPPED,
     ]
     .into_iter()
     .find(|u| same(u))
@@ -1573,6 +1613,7 @@ pub const ALL: &[Profile] = &[
     BITAXE_GAMMA,
     BITAXE_GAMMA_DUO,
     BITAXE_GAMMA_TURBO,
+    BITAXE_STARMINER,
     BITAXE_NAJA_DUO,
     BITAXE_GAMMA_HEX,
     BITFORGE_NANO,
@@ -1591,6 +1632,23 @@ pub const ALL: &[Profile] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_starminer_keeps_its_fan_percentages() {
+        // Fan on an EMC2101 (or its CTF2301B stand-in) on both, but only
+        // the Gamma's stored values are on the old 0–63 scale.
+        assert!(BITAXE_GAMMA.fan_on_emc2101());
+        assert!(BITAXE_GAMMA.fan_percent_legacy_scale());
+        assert!(BITAXE_STARMINER.fan_on_emc2101());
+        assert!(!BITAXE_STARMINER.fan_percent_legacy_scale());
+        for p in ALL {
+            assert_eq!(
+                p.fan_percent_legacy_scale(),
+                p.fan_on_emc2101() && p.name != "bitaxe-starminer",
+                "{}",
+                p.name
+            );
+        }
+    }
 
     /// The stop lines are the stock firmware's, board by board: ESP-Miner
     /// v2.15.3 compares against THROTTLE_TEMP 75 / TPS546_THROTTLE_TEMP
@@ -1681,6 +1739,7 @@ mod tests {
             &BITAXE_GAMMA,
             &BITAXE_GAMMA_DUO,
             &BITAXE_GAMMA_TURBO,
+            &BITAXE_STARMINER,
             &BITAXE_NAJA_DUO,
             &BITAXE_GAMMA_HEX,
             &BITFORGE_NANO,
@@ -1817,6 +1876,35 @@ mod tests {
             assert!(!c.frequency_options.is_empty(), "{}", p.name);
         }
         assert_eq!(BITAXE_GAMMA_DUO.tps546(), Some(tps546::Config::BITAXE_5V));
+        // The StarMiner: the Gamma but for the regulator's input window.
+        let (g, s) = (&BITAXE_GAMMA, &BITAXE_STARMINER);
+        assert_eq!(
+            (s.uart_tx, s.uart_rx, s.asic_reset, s.i2c),
+            (g.uart_tx, g.uart_rx, g.asic_reset, g.i2c)
+        );
+        assert_eq!(
+            (s.asic, s.asic_count, s.thermal, s.display),
+            (g.asic, g.asic_count, g.thermal, g.display)
+        );
+        assert_eq!(
+            (s.max_power_w, s.power_offset_w, s.nominal_voltage_v),
+            (40, 5.0, 12)
+        );
+        let (v5, v12) = (tps546::Config::BITAXE_5V, s.tps546().unwrap());
+        assert_eq!(
+            (v12.vin_on, v12.vin_off, v12.vin_uv_warn, v12.vin_ov_fault),
+            (11.0, 10.5, 11.0, 14.0)
+        );
+        assert_eq!(
+            tps546::Config {
+                vin_on: v5.vin_on,
+                vin_off: v5.vin_off,
+                vin_uv_warn: v5.vin_uv_warn,
+                vin_ov_fault: v5.vin_ov_fault,
+                ..v12
+            },
+            v5
+        );
         assert_eq!(BITAXE_GAMMA_TURBO.tps546().unwrap().stack_config, 0x0001);
         assert_eq!(BITAXE_GAMMA_HEX.tps546().unwrap().stack_config, 0x0003);
         assert_eq!(BITAXE_GAMMA_HEX.asic_count, 6);
@@ -1932,11 +2020,12 @@ mod tests {
         assert_eq!(c.frequency_options, p.frequency_options);
         assert_eq!(c.abs_max_core_mv, 970);
         // Every Nerd carrier draws rotated 180° as its base; the Bitaxe
-        // and the bare devkit do not.
+        // and the bare devkit do not, except the Gamma Hex and the
+        // StarMiner (its OLED mounted the other way round).
         for q in ALL {
             let nerd = q.i2c == Some(NERD_I2C) && !q.name.starts_with("bitaxe-");
-            let hex = q.name == BITAXE_GAMMA_HEX.name;
-            assert_eq!(q.display_flip, nerd || hex, "{}", q.name);
+            let flipped = q.name == BITAXE_GAMMA_HEX.name || q.name == BITAXE_STARMINER.name;
+            assert_eq!(q.display_flip, nerd || flipped, "{}", q.name);
         }
     }
 
@@ -2206,6 +2295,12 @@ mod tests {
         let p = undetected_for(&[&BITAXE_GAMMA_TURBO]);
         assert_eq!(p.display, BITAXE_GAMMA.display);
         assert_eq!(p.i2c, BITAXE_GAMMA.i2c);
+        // The StarMiner: the same OLED and bus, turned over.
+        let p = undetected_for(&[&BITAXE_STARMINER]);
+        assert_eq!(p.display, BITAXE_STARMINER.display);
+        assert_eq!(p.i2c, BITAXE_STARMINER.i2c);
+        assert!(p.display_flip);
+        assert_eq!(p.asic_count, 0);
         // No display, or candidates that disagree: none.
         assert_eq!(undetected_for(&[&BITFORGE_NANO]).display, Display::None);
         assert_eq!(
