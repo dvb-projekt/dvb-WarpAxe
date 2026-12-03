@@ -1480,8 +1480,11 @@ pub fn migrate_fan_scale(profile: &warpaxe_board::Profile) {
     if !profile.fan_on_emc2101() || cfg.fan_scale == FAN_FULL_SCALE {
         return;
     }
-    if !profile.fan_percent_legacy_scale() {
-        // The StarMiner's percentages are on the new scale already.
+    // A StarMiner whose first start a test build passed (29c051b,
+    // 564c1a7) stored its percentages on the new scale already. Taken
+    // from its stock firmware, or still pending, they are on 0–63 like
+    // everyone else's: converted, so a wrong guess gives more air.
+    if !profile.fan_percent_legacy_scale() && verified_board().as_deref() == Some(profile.name) {
         let mut marked = cfg;
         marked.fan_scale = FAN_FULL_SCALE;
         if let Err(e) = save(&marked) {

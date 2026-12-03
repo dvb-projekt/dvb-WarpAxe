@@ -583,7 +583,9 @@ impl Profile {
     /// been driven onto 2 · PWM_F since its test builds 29c051b and
     /// 564c1a7 (`emc2101::Emc2101::set_fan_percent`), and no release ran
     /// it before; converting its percentages would raise them a second
-    /// time. Its mark is set without touching them.
+    /// time. Its mark is set without touching them, but only once a test
+    /// build passed its first start (`config::migrate_fan_scale`): values
+    /// taken from its stock firmware are on 0–63 and are converted.
     pub fn fan_percent_legacy_scale(&self) -> bool {
         self.fan_on_emc2101() && self.name != BITAXE_STARMINER.name
     }
