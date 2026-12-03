@@ -3111,6 +3111,10 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
                 && !core_unsettled
                 && !CYCLE.load(Ordering::Relaxed)
                 && !VR_REINIT.load(Ordering::Relaxed)
+                // Not while an image is written or a restart is under
+                // way: the bus read all ones during a flash write on the
+                // Gaia (2026-12-03), and the reset follows anyway.
+                && !crate::update::writing()
             {
                 let volts = profile.vout_for_core_mv(applied_mv);
                 let lost = vr.as_mut().and_then(|vr| {

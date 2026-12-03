@@ -370,6 +370,9 @@ pub struct Lost {
     pub scale_loop: f32,
 }
 
+/// What a word read from a bus nobody drives holds.
+const NO_ANSWER: u16 = 0xFFFF;
+
 /// The judgement of [`Tps546::settings_lost`]: VOUT_COMMAND more than two
 /// encoding steps from `want_vout`, or VOUT_SCALE_LOOP not the config's.
 pub fn lost(cfg: &Config, vout_exp: i32, want_vout: f32, cmd: u16, scale: f32) -> Option<Lost> {
@@ -685,9 +688,19 @@ impl<I: I2c> Tps546<I> {
     /// is 4.60 V (1150 mV per chip) and a 6.0 V ceiling, while the
     /// firmware still believes its last value was applied. `Ok(None)`:
     /// both as written.
+    ///
+    /// A word of all ones is no answer, not a value: a bus nobody drives
+    /// reads 0xFFFF (twice in a row on a NerdAxe Gaia while an update was
+    /// written to flash, v0.1.52, 2026-12-03: VOUT_COMMAND 128 V, logged as
+    /// a reset and the chips cycled). No NVM holds it either: VOUT_COMMAND
+    /// would be 128 V at the usual exponent.
     pub fn settings_lost(&mut self, want_vout: f32) -> Result<Option<Lost>, Error<I::Error>> {
         let cmd = self.read_word(pm::VOUT_COMMAND)?;
-        let scale = pm::linear11_to_f32(self.read_word(pm::VOUT_SCALE_LOOP)?);
+        let scale = self.read_word(pm::VOUT_SCALE_LOOP)?;
+        if cmd == NO_ANSWER || scale == NO_ANSWER {
+            return Ok(None);
+        }
+        let scale = pm::linear11_to_f32(scale);
         Ok(lost(&self.cfg, self.vout_exp, want_vout, cmd, scale))
     }
 
@@ -830,6 +843,37 @@ mod tests {
         let mut vr = Tps546::new(bus, cfg);
         vr.vout_exp = exp;
         assert_eq!(vr.settings_lost(2.4), Ok(None));
+    }
+
+    /// All ones in either word is a bus nobody drove, not the part's
+    /// NVM: no reset.
+    #[test]
+    fn settings_lost_takes_all_ones_for_no_answer() {
+        let exp = -9;
+        let cfg = Config::NERDQAXE_PLUSPLUS_REV7;
+        let w = f32_to_ulinear16(2.4, exp).to_le_bytes().to_vec();
+        let s = f32_to_linear11(cfg.scale_loop).to_le_bytes().to_vec();
+        let ones = vec![0xFF, 0xFF];
+        let bus = Bus::new(vec![
+            Tx::WriteRead(ADDR, vec![pm::VOUT_COMMAND], ones.clone()),
+            Tx::WriteRead(ADDR, vec![pm::VOUT_SCALE_LOOP], ones.clone()),
+            Tx::WriteRead(ADDR, vec![pm::VOUT_COMMAND], w),
+            Tx::WriteRead(ADDR, vec![pm::VOUT_SCALE_LOOP], ones),
+            Tx::WriteRead(
+                ADDR,
+                vec![pm::VOUT_COMMAND],
+                f32_to_ulinear16(2.3, exp).to_le_bytes().to_vec(),
+            ),
+            Tx::WriteRead(ADDR, vec![pm::VOUT_SCALE_LOOP], s),
+        ]);
+        let mut vr = Tps546::new(bus, cfg);
+        vr.vout_exp = exp;
+        assert_eq!(vr.settings_lost(2.4), Ok(None));
+        assert_eq!(vr.settings_lost(2.4), Ok(None));
+        assert!(
+            vr.settings_lost(2.4).unwrap().is_some(),
+            "a real NVM value still counts"
+        );
     }
 
     #[test]
