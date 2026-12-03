@@ -24,9 +24,9 @@ const PWM_F_POWER_ON: u8 = 0x17;
 /// the percentage was mapped onto 0–63, as ESP-Miner does to this day
 /// (issue #1927): the fan ran up to 1.37× the duty shown and was at full
 /// duty from 73 %.
-const FAN_FULL_SCALE: u8 = 2 * PWM_F_POWER_ON;
+pub const FAN_FULL_SCALE: u8 = 2 * PWM_F_POWER_ON;
 /// The fan step a percentage gave up to v0.1.52: onto 0–63, rounded down.
-const LEGACY_FAN_STEPS: u16 = 63;
+pub const LEGACY_FAN_STEPS: u8 = 63;
 /// Configuration register (datasheet §6.5) as the init leaves it: only
 /// ALT_TCH set (ALERT/TACH pin as tach input). Written whole, so a
 /// STANDBY, FAN_STANDBY, DAC or other bit a previous firmware left set
@@ -126,9 +126,10 @@ fn fan_step(percent: u8, full: u8) -> u8 {
 /// AxeOS or ForgeOS, which map onto 0–63 too), as the duty it really
 /// gave: the percentage that now drives the same fan step, so the fan
 /// turns as fast as before the update. 25 → 33, 50 → 67, 74 and up →
-/// 100. Once per device (`config::migrate`).
+/// 100. Once per device (`config::migrate_fan_scale`).
 pub fn duty_of_legacy_percent(legacy: u8) -> u8 {
-    let step = (u16::from(legacy.min(100)) * LEGACY_FAN_STEPS / 100).min(u16::from(FAN_FULL_SCALE));
+    let step = (u16::from(legacy.min(100)) * u16::from(LEGACY_FAN_STEPS) / 100)
+        .min(u16::from(FAN_FULL_SCALE));
     ((step * 100 + u16::from(FAN_FULL_SCALE) / 2) / u16::from(FAN_FULL_SCALE)) as u8
 }
 
