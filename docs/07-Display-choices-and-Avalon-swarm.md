@@ -170,8 +170,10 @@ chip temperature with the hottest chip noted and a bar that ends at
 100 °C (the MM throttles by itself and runs its chips to 92 °C in Super;
 100 °C is WarpTune's failsafe line), the fans instead of the regulator
 gauge, power and J/TH, shares, best share. Below the gauges, when the
-Avalon reports them (since 2026-11-20): why it stopped (`softOffReason`;
-a fault turns the status dot red, a pause by command or schedule stays
+Avalon reports them (since 2026-11-20): why it stopped (`softOffReason`,
+only while it does not hash: `SoftOFF` keeps the last stop's reason
+until the MM restarts, `softOffLastReason` carries it either way; a
+fault turns the status dot red, a pause by command or schedule stays
 neutral), a supply error (`psError`), its error bits by name (`mmErrors`,
 `boardErrors` per board), and a supply line with the rail's voltage and
 current, the chips' core voltage where the firmware reports it (Nano 3S

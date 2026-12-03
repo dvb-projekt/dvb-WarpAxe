@@ -818,6 +818,18 @@ pub fn soft_off_reason(code: u8, sdk: bool) -> Option<&'static str> {
     })
 }
 
+/// Why the MM is stopped now, `None` while it hashes. `SoftOFF` keeps
+/// the reason of the last stop until the MM restarts: an Avalon Q in
+/// work, hashing 55 TH/s, still reported 4 (paused by command or
+/// schedule) after a pause earlier that day (2026-12-03). Hashing is
+/// `SYSTEMSTATU` "In Work" or a rate above zero; with neither known the
+/// reason stands, as before.
+fn stopped_reason(mm: &Mm) -> Option<&'static str> {
+    let reason = soft_off_reason(mm.soft_off?, mm.sdk)?;
+    let working = mm.system_status.contains("In Work") || mm.ghs_now.is_some_and(|g| g > 0.0);
+    (!working).then_some(reason)
+}
+
 /// A JSON value as the text a `Key[Value]` token would carry: arrays
 /// as their items with spaces between.
 fn as_token(v: &Value) -> Option<String> {
@@ -1105,7 +1117,8 @@ pub fn translate(raw: &Raw) -> Value {
         "boardErrorCodes": mm.board_errcodes,
         "boardErrors": board_errors,
         "softOffCode": mm.soft_off,
-        "softOffReason": mm.soft_off.and_then(|c| soft_off_reason(c, mm.sdk)),
+        "softOffReason": stopped_reason(&mm),
+        "softOffLastReason": mm.soft_off.and_then(|c| soft_off_reason(c, mm.sdk)),
     });
     if let (Some(doc), Value::Object(more)) = (v.as_object_mut(), extra) {
         doc.extend(more);
@@ -1259,9 +1272,34 @@ mod tests {
         assert_eq!(t["deviceModel"], "Avalon Nano3s");
         assert_eq!(t["boardErrors"], json!([["comm"]]));
         assert_eq!(t["mmErrors"], json!([]));
-        assert_eq!(t["softOffReason"], "low_hashrate");
+        // In work and hashing: the SoftOFF 7 is the last stop's reason.
+        assert!(t["softOffReason"].is_null());
+        assert_eq!(t["softOffLastReason"], "low_hashrate");
+        assert_eq!(t["softOffCode"], 7);
         assert_eq!(t["coreVoltage"], 2800.0);
         assert!(t["psVoltage"].is_null());
+    }
+
+    #[test]
+    fn a_soft_off_counts_only_while_the_mm_does_not_hash() {
+        let mm = |status: &str, ghs: &str| {
+            parse_estats(&json!({"STATS": [{"MM ID0:Summary": format!(
+                "Ver[Q-25052801_14a19a2] SYSTEMSTATU[{status}] GHSspd[{ghs}] SoftOFF[4]"
+            )}]}))
+        };
+        // The Avalon Q of 2026-12-03: in work at 55 TH/s, SoftOFF still 4.
+        assert_eq!(
+            stopped_reason(&mm("Work: In Work, Hash Board: 1", "54241.36")),
+            None
+        );
+        assert_eq!(stopped_reason(&mm("Work: Idle", "54241.36")), None);
+        // Paused: no work, no rate.
+        assert_eq!(stopped_reason(&mm("Work: Idle", "0.00")), Some("api"));
+        // Neither known: the reason stands.
+        let bare = parse_estats(&json!({"STATS": [{"MM ID0:Summary": "SoftOFF[4]"}]}));
+        assert_eq!(stopped_reason(&bare), Some("api"));
+        let none = parse_estats(&json!({"STATS": [{"MM ID0:Summary": "SoftOFF[0]"}]}));
+        assert_eq!(stopped_reason(&none), None);
     }
 
     #[test]
