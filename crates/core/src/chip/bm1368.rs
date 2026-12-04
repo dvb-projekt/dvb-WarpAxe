@@ -192,6 +192,8 @@ pub const BM1368: ChipProfile = ChipProfile {
     // `BM1368_set_nonce_space()`: the BM1370 formula without its erratum.
     hcn: Hcn::Computed { errata: 0 },
     cores: 80,
+    // Core numbers in the nonces: not seen on a chip yet.
+    core_ids: &[],
     small_cores: 1276,
     // 0x88–0x8B, as ESP-Miner reads them (`BM1368_read_registers`).
     domains: 4,

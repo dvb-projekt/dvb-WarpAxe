@@ -244,6 +244,8 @@ pub const BM1370: ChipProfile = ChipProfile {
     command_address_shift: 0,
     hcn: Hcn::Computed { errata: 2 * 134 },
     cores: 128,
+    // Core numbers in the nonces: all 128 (fleet, 2026-12-04).
+    core_ids: &[(0, 127)],
     small_cores: 2040,
     domains: 4,
     rate_register: None,

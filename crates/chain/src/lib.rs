@@ -16,6 +16,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod cores;
 pub mod driver;
 pub mod latch;
 pub mod lone;

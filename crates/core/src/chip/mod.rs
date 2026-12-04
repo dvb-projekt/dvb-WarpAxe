@@ -163,6 +163,14 @@ pub struct ChipProfile {
     pub hcn: Hcn,
     /// Hash cores per chip.
     pub cores: u16,
+    /// The core numbers a nonce of this chip carries
+    /// ([`crate::result::JobResult`] `core_id`), as inclusive ranges:
+    /// what the core-group check expects to hear from. Read off the
+    /// fleet's core histograms (2026-12-04, `/api/v1/chip/cores`): all
+    /// 128 on the BM1370, 0–107 on the BM1373, 0–41 and 64–105 on the
+    /// BM1397 (two halves of 42, bit 6 picks the half). Empty where no
+    /// chip has been seen yet (the BM1368): no check, histogram only.
+    pub core_ids: &'static [(u8, u8)],
     /// Small cores per chip: what the nominal hashrate multiplies by.
     pub small_cores: u16,
     /// Hash domains per chip, each with a counter register

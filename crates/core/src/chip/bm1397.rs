@@ -100,6 +100,8 @@ pub const BM1397: ChipProfile = ChipProfile {
     // a rate in register 0x04 (ESP-Miner `REGISTER_HASHRATE`, WantClue
     // `BM1397_read_hashrate` every 2.5 s), the error counter is 0x4C.
     cores: 168,
+    // Core numbers in the nonces: 0–41 and 64–105 (NerdNOS, 2026-12-04).
+    core_ids: &[(0, 41), (64, 105)],
     small_cores: 672,
     domains: 0,
     rate_register: Some(reg::BM1397_HASHRATE),

@@ -119,6 +119,8 @@ pub const BM1373: ChipProfile = ChipProfile {
     // S21 Pro stock register value." NerdOS uses the same 0x1EB5.
     hcn: Hcn::Fixed(0x0000_1EB5),
     cores: 128,
+    // Core numbers in the nonces: 0–107 (Gaia and Naja Duo, 2026-12-04).
+    core_ids: &[(0, 107)],
     // Counted, not estimated: 432 cores (9-bit core id) of 16 small
     // cores, where two cores (the same two on each die of both Najas and
     // the Gaia) answer for 12 only: 432 × 16 − 2 × 4 = 6904 (core grid
