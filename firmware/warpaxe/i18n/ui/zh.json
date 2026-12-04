@@ -374,6 +374,7 @@
   "overheat_s_novr": "芯片超过此温度即停机，降温 10 °C 后恢复",
   "clock_step_note": "{at} 发生过热后，频率已从 {from} MHz 降至 {to} MHz。重启后将重新以 {cfg} MHz 开始。",
   "hc_yield": "达成率",
+  "hc_err_rehash": "该芯片没有错误计数器：这里统计的是固件重新计算时未达到芯片自身目标的 nonce，说明芯片算错了。",
   "usbSubnet": "USB 地址（192.168.x.1）",
   "usb_subnet_s": "同一台电脑上连接第二台 WarpAxe 时，此处需填写不同的数字。",
   "ipv6": "IPv6",

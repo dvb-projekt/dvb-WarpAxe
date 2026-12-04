@@ -98,6 +98,13 @@ pub struct MinerState {
     /// chip should never have reported them (a wrong job or version on
     /// its side, or a hardware error). Hidden inside `low_diff` before.
     pub below_ticket: u64,
+    /// Per chip, chain order, since the chain start: nonces that miss
+    /// the chip's own ticket mask on the re-hash, those from before a
+    /// raise left out (`NonceWorth::is_error`). The hardware errors on
+    /// a chip without an error counter (the BM1397); `nonceErrors` in
+    /// the API.
+    #[serde(skip)]
+    pub nonce_errors: [u32; warpaxe_chain::MAX_CHIPS],
     /// Nonces for a work serial this loop no longer knows (retired or
     /// never handed out): dropped without a hash.
     pub unknown_job: u64,
@@ -1084,10 +1091,16 @@ fn run(mut uart: ChipUart) {
                         // share on the former (stratum::share_difficulty).
                         let want = stratum::share_difficulty(&job.job_id).max(1.0);
                         let below_ticket = diff < chip_diff;
+                        let hw_error = worth.is_error(diff, now);
                         update(|s| {
                             s.nonces += 1;
                             if below_ticket {
                                 s.below_ticket += 1;
+                            }
+                            if hw_error {
+                                if let Some(e) = s.nonce_errors.get_mut(usize::from(f.chip)) {
+                                    *e = e.saturating_add(1);
+                                }
                             }
                             s.last_nonce_uptime_s = diag::uptime_s();
                             s.best_session_diff = s.best_session_diff.max(diff as u64);
@@ -1134,6 +1147,7 @@ fn run(mut uart: ChipUart) {
                     Event::Ready => {
                         log::info!("miner: chain ready, {} chip(s)", chain.chip_count());
                         CORES.lock().unwrap().clear();
+                        update(|s| s.nonce_errors = [0; warpaxe_chain::MAX_CHIPS]);
                         *NONCE_ADDRESS_BITS.lock().unwrap() = [0; 256];
                         board::chain_ready();
                         // The chain's first window gets the early look

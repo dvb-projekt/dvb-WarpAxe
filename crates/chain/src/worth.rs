@@ -110,10 +110,42 @@ impl NonceWorth {
         };
         f64::from(mask) * HASHES_PER_DIFF1
     }
+
+    /// Whether a nonce of this difficulty is a hardware error: below
+    /// the mask, and not one from before a raise that is still on the
+    /// wire (below the new mask but at or above the old one, inside the
+    /// grace). The chip sent a nonce that does not meet its own filter,
+    /// so it miscalculated: cgminer's "HW error", and the only error
+    /// count on a chip without an error counter (the BM1397).
+    pub fn is_error(&self, diff: f64, now_us: u64) -> bool {
+        if diff >= f64::from(self.mask) {
+            return false;
+        }
+        !matches!(self.raised_from,
+            Some((old, at)) if diff >= f64::from(old) && now_us.saturating_sub(at) < RAISE_GRACE_US)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_nonce_below_the_mask_is_an_error_unless_from_before_a_raise() {
+        let mut w = NonceWorth::new(32);
+        assert!(!w.is_error(32.0, 0));
+        assert!(!w.is_error(1e6, 0));
+        assert!(w.is_error(31.9, 0));
+        assert!(w.is_error(0.5, 0));
+        // Raised to 256 at t = 10 s: a 40 is from the old mask for 2 s.
+        w.set(256, 10_000_000);
+        assert!(!w.is_error(40.0, 10_500_000));
+        assert!(w.is_error(20.0, 10_500_000));
+        assert!(w.is_error(40.0, 10_000_000 + RAISE_GRACE_US));
+        // Lowered again: no grace, the new mask alone.
+        w.set(64, 20_000_000);
+        assert!(w.is_error(40.0, 20_000_001));
+        assert!(!w.is_error(64.0, 20_000_001));
+    }
+
     #[test]
     fn chip_cap_aims_at_two_nonces_a_second() {
         let ghs = |g: f64| g * 1e9;

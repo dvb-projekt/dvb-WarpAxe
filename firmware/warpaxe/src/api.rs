@@ -361,6 +361,11 @@ pub fn system_info() -> serde_json::Value {
     // Nonces the chain driver dropped as repeats of one it had just
     // counted (ESP-Miner's name). 0 on the devkit, which has no chain.
     v["duplicateHWNonces"] = json!(m.duplicates);
+    // Per chip since the chain start: nonces that missed the chip's own
+    // ticket mask on the re-hash (miner::MinerState::nonce_errors), the
+    // error count the hash-counter card shows on a chip without an
+    // error counter (the BM1397).
+    v["nonceErrors"] = json!(&m.nonce_errors[..usize::from(m.chips).min(m.nonce_errors.len())]);
     v["sharesDroppedOldSession"] =
         json!(crate::stratum::OLD_SESSION_SHARES.load(std::sync::atomic::Ordering::Relaxed));
     // WarpTune's heartbeat (`POST /api/v1/regulator`): active while its

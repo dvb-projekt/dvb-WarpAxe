@@ -374,6 +374,7 @@
   "overheat_s_novr": "Au-delà, la puce s’arrête jusqu’à avoir refroidi de 10 °C",
   "clock_step_note": "Fréquence abaissée de {from} à {to} MHz après une surchauffe à {at}. Après un redémarrage, elle revient à la valeur réglée de {cfg} MHz.",
   "hc_yield": "rendement",
+  "hc_err_rehash": "Cette puce n’a pas de compteur d’erreurs : on compte ici les nonces qui manquent la cible de la puce quand le firmware les recalcule. Dans ces cas, la puce s’est trompée.",
   "usbSubnet": "Adresse USB (192.168.x.1)",
   "usb_subnet_s": "Pour un deuxième WarpAxe sur le même ordinateur, indiquez ici un autre numéro.",
   "ipv6": "IPv6",
