@@ -817,15 +817,26 @@ fn run(mut uart: ChipUart) {
                 break (cfg, start_mhz);
             }
         };
-        // The chips filter at the profile's default ticket mask (256 on a
-        // BM1370) regardless of the pool difficulty: enough nonces for a
-        // steady hashrate estimate, the pool threshold is applied on the
-        // re-hash before a submit. asicDifficulty overrides both.
-        // The chain starts at the profile's default; a pool difficulty
-        // below it is followed only once VarDiff has settled (below), so
-        // the first seconds after a connect (difficulty 1, 4, 16 …) do
-        // not flood the host with nonces.
-        let chip_cap = board::chip().default_difficulty;
+        // The chips filter at a ticket mask of their own regardless of
+        // the pool difficulty, the pool threshold is applied on the
+        // re-hash before a submit. That mask is the chip cap: about two
+        // nonces a second at the expected rate, for a steady hashrate
+        // estimate on slow chains too (a lone BM1397 went from 256 to 32),
+        // never above the profile's default (256 on a BM1370, 4096 on a
+        // BM1373; warpaxe_chain::worth::chip_cap). asicDifficulty
+        // overrides both.
+        // The chain starts at the cap; a pool difficulty below it is
+        // followed only once VarDiff has settled (below), so the first
+        // seconds after a connect (difficulty 1, 4, 16 …) do not flood
+        // the host with nonces.
+        let small_cores = f64::from(board::chip().small_cores);
+        let cap_for = |mhz: u32, chips: u8| {
+            warpaxe_chain::worth::chip_cap(
+                board::chip().default_difficulty,
+                f64::from(mhz) * 1e6 * f64::from(chips.max(1)) * small_cores,
+            )
+        };
+        let mut chip_cap = cap_for(start_mhz, board::chips_expected());
         let pool_diff = if cfg.asic_difficulty > 0 {
             cfg.asic_difficulty
         } else {
@@ -1344,6 +1355,17 @@ fn run(mut uart: ChipUart) {
                     pool_diff_since = Instant::now();
                 }
                 let settled = pool_diff_since.elapsed() >= Duration::from_secs(60);
+                // The cap follows the clock asked for and the chips found
+                // (a new clock from the API or WarpTune moves it a power
+                // of two at most once per change).
+                let chips_now = match chain.chip_count() {
+                    0 => match cfg_now.asic_count {
+                        0 => board::profile().asic_count,
+                        n => n,
+                    },
+                    n => n,
+                };
+                chip_cap = cap_for(WANTED_MHZ.load(Ordering::Relaxed), chips_now);
                 let want = if forced > 0 {
                     forced
                 } else if settled {

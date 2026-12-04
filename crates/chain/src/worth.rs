@@ -30,6 +30,37 @@ pub fn ticket_mask(difficulty: u32) -> u32 {
     1u32 << (31 - d.leading_zeros())
 }
 
+/// Nonces per second the chip cap aims for: about 1 200 in the
+/// ten-minute hashrate window, ±3 % (1σ) on the estimate. At a fixed
+/// mask of 256 a lone BM1397 gave 0.16 a second (±10 %) and a lone
+/// BM1373 at 4096 0.13 (±11.5 %), against 9 on an eight-chip BM1370
+/// (fleet, 2026-12-04).
+pub const TARGET_NONCES_PER_S: f64 = 2.0;
+/// Lowest chip cap: 32, what ESP-Miner's dynamic ASIC difficulty
+/// (`calculate_effective_asic_difficulty`, #1955) picks for a lone
+/// BM1397 at its stock clock.
+pub const MIN_CHIP_CAP: u32 = 32;
+
+/// The ticket mask the chips filter at when the pool does not ask for
+/// less: the largest power of two that still gives about
+/// [`TARGET_NONCES_PER_S`] at `expected_hs`, never above the chip's
+/// `default` (fewer nonces where a chain yields plenty already, as
+/// before) and never below [`MIN_CHIP_CAP`]. Without an expected rate,
+/// the default.
+pub fn chip_cap(default: u32, expected_hs: f64) -> u32 {
+    let default = default.max(1);
+    if !(expected_hs > 0.0) {
+        return default;
+    }
+    let raw = expected_hs / (HASHES_PER_DIFF1 * TARGET_NONCES_PER_S);
+    let raw = if raw >= f64::from(u32::MAX) {
+        u32::MAX
+    } else {
+        raw as u32
+    };
+    ticket_mask(raw).max(MIN_CHIP_CAP).min(default)
+}
+
 /// Tracks the mask and the one before a raise.
 #[derive(Debug, Clone, Copy)]
 pub struct NonceWorth {
@@ -81,6 +112,42 @@ impl NonceWorth {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chip_cap_aims_at_two_nonces_a_second() {
+        let ghs = |g: f64| g * 1e9;
+        // A lone BM1397 at 300 MHz (672 cores): 32, the floor.
+        assert_eq!(chip_cap(256, ghs(201.6)), 32);
+        // A Gamma (one BM1370, 1.07 TH/s): 64.
+        assert_eq!(chip_cap(256, ghs(1071.0)), 64);
+        // Two and more BM1370 keep their 256.
+        assert_eq!(chip_cap(256, ghs(2550.0)), 256);
+        assert_eq!(chip_cap(256, ghs(10_200.0)), 256);
+        // BM1373: one chip 256, the Naja Duo 512, never above 4096.
+        assert_eq!(chip_cap(4096, ghs(2209.0)), 256);
+        assert_eq!(chip_cap(4096, ghs(4512.0)), 512);
+        assert_eq!(chip_cap(4096, ghs(100_000.0)), 4096);
+        // No rate known: the default.
+        assert_eq!(chip_cap(256, 0.0), 256);
+        assert_eq!(chip_cap(256, f64::NAN), 256);
+        // A default below the floor stays the ceiling.
+        assert_eq!(chip_cap(16, ghs(1.0)), 16);
+        // Absurd rates do not overflow.
+        assert_eq!(chip_cap(4096, f64::INFINITY), 4096);
+    }
+
+    #[test]
+    fn chip_cap_rate_stays_between_one_and_two_nonces_where_not_capped() {
+        for g in [300.0, 700.0, 1071.0, 1500.0, 2209.0, 3000.0, 4512.0, 7000.0] {
+            let hs = g * 1e9;
+            let cap = chip_cap(1 << 20, hs);
+            let rate = hs / (HASHES_PER_DIFF1 * f64::from(cap));
+            assert!(
+                (TARGET_NONCES_PER_S..2.0 * TARGET_NONCES_PER_S).contains(&rate),
+                "{g} GH/s: cap {cap}, {rate}/s"
+            );
+        }
+    }
+
     use super::*;
 
     const S: u64 = 1_000_000;
