@@ -775,6 +775,6 @@
   "cg_details": "Dettagli",
   "cg_cell": "Gruppo di core {g}: {n} nonce",
   "cg_note": "Nonce per gruppo di core dall’avvio dei chip; più chiaro significa di più. La verifica qui sopra valuta finestre di 20 nonce per gruppo: un gruppo senza nonce in una finestra completa si è fermato.",
-  "evd_cores_silent": "chip {c}: {n} gruppi di core senza nonce (core {g})",
+  "evd_cores_silent": "chip {c}: nessun nonce da {n} dei suoi gruppi di core (core {g})",
   "evd_cores_back": "chip {c}: tutti i {of} gruppi di core di nuovo attivi"
 }

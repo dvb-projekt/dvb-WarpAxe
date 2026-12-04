@@ -730,7 +730,14 @@ back at any time with `GET /api/v1/display/frame`.
   `DELETE` erases it),
   and for diagnosis a read-only chip register scan
   (`/api/v1/chip/regs?chip=0&from=0x80&to=0xbf`) and the nonces per core
-  (`/api/v1/chip/cores`).
+  since the chain started (`/api/v1/chip/cores`, with the core numbers
+  the chip has in `coreIds`; the dashboard's heatmap reads it).
+- The core-group check is in `/api/system/info` as `coreGroups`, per
+  chip from 0: `groups`, `active` and `silent` (the core numbers without
+  a nonce in the last full window of 20 nonces a group; both null until
+  the first window is full) and `progress` (the current window, percent).
+  Absent on a chip whose core numbers are not known (the BM1368) and
+  while the chain is stopped.
 - States a tuner would otherwise have to guess from the power draw are in
   `/api/system/info`: `chainStopped` and `chainPhase`, `overheat_mode`,
   `overheatTrips` (stops in the last hour), `overheatCause` (hot, a lost

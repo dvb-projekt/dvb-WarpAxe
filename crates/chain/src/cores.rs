@@ -35,7 +35,7 @@ impl Verdict {
 }
 
 /// The check for one chip. A window keeps one bit per core group (had
-/// a nonce or not), so the check costs 56 bytes a chip and a nonce a
+/// a nonce or not), so the check costs 96 bytes a chip and a nonce a
 /// few instructions: it runs in the mining loop for every nonce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoreWatch {

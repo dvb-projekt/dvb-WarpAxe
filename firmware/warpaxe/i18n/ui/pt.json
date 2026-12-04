@@ -775,6 +775,6 @@
   "cg_details": "Detalhes",
   "cg_cell": "Grupo de núcleos {g}: {n} nonces",
   "cg_note": "Nonces por grupo de núcleos desde a inicialização dos chips; mais claro significa mais. A verificação acima avalia janelas de 20 nonces por grupo: um grupo sem nenhum em uma janela completa parou.",
-  "evd_cores_silent": "chip {c}: {n} grupos de núcleos sem nonces (núcleos {g})",
+  "evd_cores_silent": "chip {c}: sem nonces de {n} dos seus grupos de núcleos (núcleos {g})",
   "evd_cores_back": "chip {c}: todos os {of} grupos de núcleos ativos novamente"
 }

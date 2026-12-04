@@ -775,6 +775,6 @@
   "cg_details": "Détails",
   "cg_cell": "Groupe de cœurs {g} : {n} nonces",
   "cg_note": "Nonces par groupe de cœurs depuis le démarrage des puces ; plus clair signifie plus. La vérification ci-dessus évalue des fenêtres de 20 nonces par groupe : un groupe sans aucun nonce sur une fenêtre complète s’est arrêté.",
-  "evd_cores_silent": "puce {c} : {n} groupes de cœurs sans nonce (cœurs {g})",
+  "evd_cores_silent": "puce {c} : aucun nonce de {n} de ses groupes de cœurs (cœurs {g})",
   "evd_cores_back": "puce {c} : les {of} groupes de cœurs sont de nouveau actifs"
 }

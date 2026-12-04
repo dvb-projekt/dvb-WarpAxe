@@ -270,9 +270,11 @@ pub fn system_info() -> serde_json::Value {
     // had a nonce in the last full window of 20 nonces a group and the
     // core numbers that had none (both null until the first window is
     // full), and how far the current window is, percent. The counts
-    // behind it: `/api/v1/chip/cores`.
+    // behind it: `/api/v1/chip/cores`. Absent while the chain is stopped
+    // (overheat, shutdown, no pool): the last verdict is of chips that
+    // no longer hash, and the check starts over with the chain.
     let groups = miner::core_groups(m.chips);
-    if !groups.is_empty() {
+    if !groups.is_empty() && !board::chain_stopped() {
         v["coreGroups"] = groups
             .iter()
             .map(|(n, verdict, pct)| {

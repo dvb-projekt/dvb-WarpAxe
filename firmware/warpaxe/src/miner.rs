@@ -498,8 +498,8 @@ pub struct CoreHist {
     /// info), started anew with the chain like the counts.
     #[serde(skip)]
     pub watch: CoreWatch,
-    /// The silent groups of the verdict last told (log and event), bit
-    /// `n` for core `n`: only a change is told again.
+    /// The silent groups of the window before, bit `n` for core `n`:
+    /// only a change goes to the log.
     #[serde(skip)]
     told: u128,
 }
@@ -561,38 +561,44 @@ fn core_seen(chip: u8, core: u8, small: u8) {
         *c = c.saturating_add(1);
     }
     // The core-group check: one bit and a count per nonce; a verdict
-    // once per window (20 nonces a group), and only one that differs
-    // from the last told leaves this function for the log.
+    // once per window (20 nonces a group), and only then anything
+    // leaves this function.
     if !h.watch.seen(core) {
         return;
     }
     let Some(v) = h.watch.verdict().copied() else {
         return;
     };
-    if v.silent_mask == h.told {
-        return;
-    }
+    let changed = v.silent_mask != h.told;
     h.told = v.silent_mask;
     drop(g);
-    core_groups_changed(chip, v);
+    core_groups_verdict(chip, v, changed);
 }
 
-/// A core-group event at most once per [`SILENT_EVENT_S`] per chip, as
-/// for a silent chip: groups at the edge of delivering would otherwise
-/// fill the event log and wear the flash. The log line and the
-/// dashboard (`coreGroups`) have every change.
-static LAST_CORES_EVENT: Mutex<[u64; 16]> = Mutex::new([0; 16]);
+/// Per chip, when the last core-group event was recorded (uptime
+/// seconds; 0 = none yet) and the silent groups it told (0 = all
+/// active, also before the first). Kept across chain starts, unlike
+/// the check itself: a restart that brings silent groups back still
+/// gets its `cores_back`.
+static CORES_EVENT: Mutex<[(u64, u128); 16]> = Mutex::new([(0, 0); 16]);
 
-/// A window's verdict that differs from the one before: silent core
-/// groups, other ones, or all active again. Not inlined into the mining
-/// loop: its formatting stays off the loop's frame (see
-/// [`STACK_BYTES`]) and runs only on a change.
+/// A full window's verdict on a chip. One that differs from the window
+/// before (`changed`) goes to the log. The event log gets it when it
+/// differs from the last event recorded for the chip, at most once per
+/// [`SILENT_EVENT_S`] per chip, as for a silent chip: groups at the
+/// edge of delivering would otherwise fill the event log and wear the
+/// flash. A change held back by that limit is recorded by the first
+/// verdict after it that still differs, so the event log's last word
+/// on a chip is never left behind the dashboard for longer than the
+/// limit plus a window. Not inlined into the mining loop: its
+/// formatting stays off the loop's frame (see [`STACK_BYTES`]) and
+/// runs once per window at most.
 #[inline(never)]
-fn core_groups_changed(chip: u8, v: Verdict) {
+fn core_groups_verdict(chip: u8, v: Verdict, changed: bool) {
     use warpaxe_diag::events::detail;
-    if v.silent_mask == 0 {
+    if changed && v.silent_mask == 0 {
         log::info!("miner: chip {chip}: all {} core groups active again", v.groups);
-    } else {
+    } else if changed {
         let mut list = String::new();
         for c in v.silent() {
             use std::fmt::Write;
@@ -605,14 +611,14 @@ fn core_groups_changed(chip: u8, v: Verdict) {
         );
     }
     let now = diag::uptime_s();
-    let mut last = LAST_CORES_EVENT.lock().unwrap();
-    let Some(slot) = last.get_mut(usize::from(chip)) else {
+    let mut last = CORES_EVENT.lock().unwrap();
+    let Some((at, told)) = last.get_mut(usize::from(chip)) else {
         return;
     };
-    if *slot != 0 && now.saturating_sub(*slot) < SILENT_EVENT_S {
+    if *told == v.silent_mask || (*at != 0 && now.saturating_sub(*at) < SILENT_EVENT_S) {
         return;
     }
-    *slot = now.max(1);
+    (*at, *told) = (now.max(1), v.silent_mask);
     drop(last);
     crate::events::record(
         "chain",
