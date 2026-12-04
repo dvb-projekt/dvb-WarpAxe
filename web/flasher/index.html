@@ -226,6 +226,7 @@ figcaption{color:var(--mute);font-size:13px;margin-top:6px}
 
   <p class="mute" data-t="foot"></p>
   <p class="mute" data-t="foot_discord"></p>
+  <p class="links mute"><a href="/impressum/" data-t="legal_notice"></a><a href="/datenschutz/" data-t="legal_privacy"></a></p>
 </main>
 <script type="module">
 import { ESPLoader, Transport } from "./esptool/bundle.js";
@@ -233,6 +234,8 @@ import { md5hex } from "./md5.js";
 const T = {
   en: {
     foot_discord: "Questions or feedback? Join us on <a href=\"https://discord.gg/SZ6yTtkt3G\">Discord</a>: ask in #warpaxe.",
+    legal_notice: "Legal notice",
+    legal_privacy: "Privacy",
     lp_h: "One open-source firmware for <em>Bitaxe and Nerd miners</em>",
     lp_sub: "WarpAxe is written in Rust. It comes with signed updates that roll back automatically if they fail, and an AxeOS-compatible API, so your tools keep working. Install it from this page over USB, with a full backup of your stock firmware first. <strong>It is at an early stage: use it with care.</strong>",
     lp_go: "Install ↓",
@@ -355,6 +358,8 @@ const T = {
   },
   de: {
     foot_discord: "Fragen oder Rückmeldungen? Komm in unseren <a href=\"https://discord.gg/SZ6yTtkt3G\">Discord</a>, am besten in #warpaxe.",
+    legal_notice: "Impressum",
+    legal_privacy: "Datenschutz",
     lp_h: "Eine Open-Source-Firmware für <em>Bitaxe- und Nerd-Miner</em>",
     lp_sub: "WarpAxe ist in Rust geschrieben. Sie bringt signierte Updates, die bei einem Fehlstart automatisch zur vorigen Version zurückkehren, und eine AxeOS-kompatible API, damit deine Tools weiterlaufen. Installiert wird sie auf dieser Seite über USB, vorher mit einer kompletten Sicherung deiner Original-Firmware. <strong>Sie steht noch am Anfang: Setz sie mit Bedacht ein.</strong>",
     lp_go: "Installieren ↓",
@@ -477,6 +482,8 @@ const T = {
   },
   es: {
     foot_discord: "¿Preguntas o comentarios? Únete a nuestro <a href=\"https://discord.gg/SZ6yTtkt3G\">Discord</a> y pregunta en #warpaxe.",
+    legal_notice: "Aviso legal",
+    legal_privacy: "Privacidad",
     lp_h: "Un firmware de código abierto para <em>mineros Bitaxe y Nerd</em>",
     lp_sub: "WarpAxe está escrito en Rust. Incluye actualizaciones firmadas que vuelven a la versión anterior si fallan y una API compatible con AxeOS, para que tus herramientas sigan funcionando. Se instala desde esta página por USB, haciendo antes una copia de seguridad completa de tu firmware original. <strong>Está en una fase temprana: úsalo con cuidado.</strong>",
     lp_go: "Instalar ↓",
@@ -599,6 +606,8 @@ const T = {
   },
   fr: {
     foot_discord: "Des questions ou des retours ? Rejoignez-nous sur <a href=\"https://discord.gg/SZ6yTtkt3G\">Discord</a>, dans le salon #warpaxe.",
+    legal_notice: "Mentions légales",
+    legal_privacy: "Confidentialité",
     lp_h: "Un seul firmware open source pour <em>les mineurs Bitaxe et Nerd</em>",
     lp_sub: "WarpAxe est écrit en Rust. Il apporte des mises à jour signées avec retour automatique à la version précédente en cas d’échec, et une API compatible AxeOS : vos outils continuent de fonctionner. Il s’installe depuis cette page en USB, après une sauvegarde complète de votre firmware d’origine. <strong>Il n’en est qu’à ses débuts : à utiliser avec prudence.</strong>",
     lp_go: "Installer ↓",
@@ -721,6 +730,8 @@ const T = {
   },
   it: {
     foot_discord: "Domande o feedback? Unisciti al nostro <a href=\"https://discord.gg/SZ6yTtkt3G\">Discord</a> e scrivici nel canale #warpaxe.",
+    legal_notice: "Note legali",
+    legal_privacy: "Privacy",
     lp_h: "Un unico firmware open source per <em>miner Bitaxe e Nerd</em>",
     lp_sub: "WarpAxe è scritto in Rust. Offre aggiornamenti firmati con ritorno automatico alla versione precedente se qualcosa va storto, e un’API compatibile con AxeOS, così i tuoi strumenti continuano a funzionare. Installalo da questa pagina via USB, dopo aver salvato un backup completo del firmware originale. <strong>È ancora in fase iniziale: usalo con cautela.</strong>",
     lp_go: "Installa ↓",
@@ -842,6 +853,8 @@ const T = {
   },
   pt: {
     foot_discord: "Dúvidas ou sugestões? Entre no nosso <a href=\"https://discord.gg/SZ6yTtkt3G\">Discord</a> e fale com a gente no canal #warpaxe.",
+    legal_notice: "Aviso legal",
+    legal_privacy: "Privacidade",
     lp_h: "Um só firmware de código aberto para <em>mineradores Bitaxe e Nerd</em>",
     lp_sub: "O WarpAxe é escrito em Rust. Ele traz atualizações assinadas que voltam para a versão anterior se falharem e uma API compatível com o AxeOS, para que suas ferramentas continuem funcionando. A instalação é feita por esta página via USB, depois de um backup completo do firmware original. <strong>Ainda está em fase inicial: use com cuidado.</strong>",
     lp_go: "Instalar ↓",
@@ -963,6 +976,8 @@ const T = {
   },
   ja: {
     foot_discord: "質問やフィードバックは <a href=\"https://discord.gg/SZ6yTtkt3G\">Discord</a> へどうぞ。#warpaxe チャンネルでお気軽に。",
+    legal_notice: "運営者情報",
+    legal_privacy: "プライバシーポリシー",
     lp_h: "<em>Bitaxe と Nerd 系マイナー</em>に対応した、ひとつのオープンソースファームウェア",
     lp_sub: "WarpAxe は Rust で書かれています。失敗したら前のバージョンに戻る署名付きアップデートと、AxeOS 互換の API を備えているので、今使っているツールはそのまま動きます。このページから USB 経由でインストールでき、その前に純正ファームウェアを丸ごとバックアップします。<strong>まだ初期段階です。慎重にお使いください。</strong>",
     lp_go: "インストール ↓",
@@ -1084,6 +1099,8 @@ const T = {
   },
   zh: {
     foot_discord: "有问题或反馈？欢迎加入我们的 <a href=\"https://discord.gg/SZ6yTtkt3G\">Discord</a>，在 #warpaxe 频道提问。",
+    legal_notice: "法律声明",
+    legal_privacy: "隐私政策",
     lp_h: "一款开源固件，通用于 <em>Bitaxe 和 Nerd 矿机</em>",
     lp_sub: "WarpAxe 用 Rust 编写。它提供失败时会自动回退的签名更新，以及兼容 AxeOS 的 API，让你现有的工具照常可用。可在本页面通过 USB 安装，安装前会先完整备份原厂固件。<strong>它仍处于早期阶段，请谨慎使用。</strong>",
     lp_go: "安装 ↓",
