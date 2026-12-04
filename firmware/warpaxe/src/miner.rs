@@ -819,7 +819,7 @@ fn run(mut uart: ChipUart) {
         };
         // The chips filter at a ticket mask of their own regardless of
         // the pool difficulty, the pool threshold is applied on the
-        // re-hash before a submit. That mask is the chip cap: about two
+        // re-hash before a submit. That mask is the chip cap: two to four
         // nonces a second at the expected rate, for a steady hashrate
         // estimate on slow chains too (a lone BM1397 went from 256 to 32),
         // never above the profile's default (256 on a BM1370, 4096 on a
@@ -1358,14 +1358,7 @@ fn run(mut uart: ChipUart) {
                 // The cap follows the clock asked for and the chips found
                 // (a new clock from the API or WarpTune moves it a power
                 // of two at most once per change).
-                let chips_now = match chain.chip_count() {
-                    0 => match cfg_now.asic_count {
-                        0 => board::profile().asic_count,
-                        n => n,
-                    },
-                    n => n,
-                };
-                chip_cap = cap_for(WANTED_MHZ.load(Ordering::Relaxed), chips_now);
+                chip_cap = cap_for(WANTED_MHZ.load(Ordering::Relaxed), chain.chip_count());
                 let want = if forced > 0 {
                     forced
                 } else if settled {

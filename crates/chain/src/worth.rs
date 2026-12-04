@@ -4,7 +4,8 @@
 //! largest power of two at or below the requested difficulty, so each
 //! nonce stands for that many times 2^32 hashes. The firmware moves the
 //! mask with the pool difficulty: down to it once VarDiff has settled,
-//! back to the chip's default as soon as the pool changes it again. After
+//! back to the chip cap ([`chip_cap`]) as soon as the pool changes it
+//! again. After
 //! a raise, nonces the chips found under the old, lower mask are still on
 //! the wire for a moment; counted at the new mask, each read 256 times
 //! too much on a BM1370 going from 1 to 256. Seen 2026-10-24 on a Bitaxe
@@ -30,8 +31,9 @@ pub fn ticket_mask(difficulty: u32) -> u32 {
     1u32 << (31 - d.leading_zeros())
 }
 
-/// Nonces per second the chip cap aims for: about 1 200 in the
-/// ten-minute hashrate window, ±3 % (1σ) on the estimate. At a fixed
+/// Nonces per second the chip cap aims for at least: the cap gives
+/// between this and twice this (a power of two), 1 200 to 2 400 in the
+/// ten-minute hashrate window, ±2–3 % (1σ) on the estimate. At a fixed
 /// mask of 256 a lone BM1397 gave 0.16 a second (±10 %) and a lone
 /// BM1373 at 4096 0.13 (±11.5 %), against 9 on an eight-chip BM1370
 /// (fleet, 2026-12-04).
@@ -49,7 +51,7 @@ pub const MIN_CHIP_CAP: u32 = 32;
 /// the default.
 pub fn chip_cap(default: u32, expected_hs: f64) -> u32 {
     let default = default.max(1);
-    if !(expected_hs > 0.0) {
+    if expected_hs.is_nan() || expected_hs <= 0.0 {
         return default;
     }
     let raw = expected_hs / (HASHES_PER_DIFF1 * TARGET_NONCES_PER_S);
@@ -119,7 +121,9 @@ mod tests {
         assert_eq!(chip_cap(256, ghs(201.6)), 32);
         // A Gamma (one BM1370, 1.07 TH/s): 64.
         assert_eq!(chip_cap(256, ghs(1071.0)), 64);
-        // Two and more BM1370 keep their 256.
+        // Two BM1370 at 625 MHz and more chips keep their 256 (two at
+        // the stock 525 MHz, 2.14 TH/s, get 128).
+        assert_eq!(chip_cap(256, ghs(2142.0)), 128);
         assert_eq!(chip_cap(256, ghs(2550.0)), 256);
         assert_eq!(chip_cap(256, ghs(10_200.0)), 256);
         // BM1373: one chip 256, the Naja Duo 512, never above 4096.
@@ -136,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn chip_cap_rate_stays_between_one_and_two_nonces_where_not_capped() {
+    fn chip_cap_gives_one_to_two_times_the_target_rate_where_not_clamped() {
         for g in [300.0, 700.0, 1071.0, 1500.0, 2209.0, 3000.0, 4512.0, 7000.0] {
             let hs = g * 1e9;
             let cap = chip_cap(1 << 20, hs);
