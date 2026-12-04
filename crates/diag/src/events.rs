@@ -42,6 +42,8 @@ pub const MAX_EVENT_BYTES: usize = 120;
 /// A name among a coded event's values (board, pool) is cut to this
 /// many characters.
 pub const MAX_NAME: usize = 32;
+/// A core-group event names at most this many core numbers.
+pub const MAX_CORES: usize = 5;
 /// A failed self-test keeps at most this many failed checks in its
 /// event; the self-test card has the whole report.
 pub const MAX_FAILS: usize = 2;
@@ -256,6 +258,42 @@ pub mod detail {
     /// A chip stopped answering.
     pub fn chip_silent(chip: u8) -> Detail {
         coded("chip_silent", &[("c", Value::from(chip))])
+    }
+
+    /// Core groups of a chip had no nonce in a full window of the
+    /// core-group check (`warpaxe_chain::cores`): how many, and their
+    /// core numbers ascending, the first [`MAX_CORES`] of them (`3 17
+    /// 64…` when there are more; the dashboard has them all, and the
+    /// chip's group count, which did not fit [`MAX_EVENT_BYTES`]).
+    pub fn cores_silent(chip: u8, silent: u16, cores: impl Iterator<Item = u8>) -> Detail {
+        let mut list = String::new();
+        for (k, c) in cores.enumerate() {
+            if k == MAX_CORES {
+                list.push('…');
+                break;
+            }
+            if k > 0 {
+                list.push(' ');
+            }
+            list.push_str(&c.to_string());
+        }
+        coded(
+            "cores_silent",
+            &[
+                ("c", Value::from(chip)),
+                ("n", Value::from(silent)),
+                ("g", Value::from(list)),
+            ],
+        )
+    }
+
+    /// Every core group of the chip delivers again, after a window with
+    /// silent ones.
+    pub fn cores_back(chip: u8, groups: u16) -> Detail {
+        coded(
+            "cores_back",
+            &[("c", Value::from(chip)), ("of", Value::from(groups))],
+        )
     }
 
     /// One chip silent for ten minutes while the others hashed: the
@@ -778,6 +816,8 @@ pub const CODES: &[&str] = &[
     "chip_silent",
     "chip_restart",
     "chip_given_up",
+    "cores_silent",
+    "cores_back",
     "domain_latch",
     "domain_given_up",
     "chain_restart",
@@ -845,6 +885,13 @@ pub fn english(c: &str, p: &Map<String, Value>) -> Option<String> {
             "chip {} still silent after 3 restarts, no more until a new clock, a new voltage or the next boot",
             g("c")
         ),
+        "cores_silent" => format!(
+            "chip {}: {} core groups silent (cores {})",
+            g("c"),
+            g("n"),
+            g("g")
+        ),
+        "cores_back" => format!("chip {}: all {} core groups active again", g("c"), g("of")),
         "domain_latch" => format!(
             "chip {} domain {} at {} % of the chip's other domains for {} min, chips switched off and on",
             g("c"),
@@ -1310,6 +1357,15 @@ mod tests {
         let cases: Vec<(Detail, &str)> =
             vec![
             (detail::chip_silent(3), "chip 3 silent"),
+            (
+                detail::cores_silent(0, 2, [17u8, 64].into_iter()),
+                "chip 0: 2 core groups silent (cores 17 64)",
+            ),
+            (
+                detail::cores_silent(1, 7, 100u8..107),
+                "chip 1: 7 core groups silent (cores 100 101 102 103 104…)",
+            ),
+            (detail::cores_back(1, 128), "chip 1: all 128 core groups active again"),
             (detail::block_found(54110, "FIX"), "block 54110 found (FIX)"),
             (
                 detail::block_confirmed(54110),
@@ -1673,6 +1729,8 @@ mod tests {
             ("chain", detail::chain_restart(12, 1350)),
             ("chain", detail::chip_restart(7, 1210)),
             ("chain", detail::chip_given_up(7)),
+            ("chain", detail::cores_silent(15, 128, 100u8..128)),
+            ("chain", detail::cores_back(15, 128)),
             ("chain", detail::domain_latch(15, 7, 24)),
             ("chain", detail::domain_latch_early(15, 7, 4, 3)),
             ("chain", detail::domain_given_up(15, 7)),

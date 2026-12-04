@@ -767,5 +767,14 @@
   "sip_inv": "Configurações de IPv4 estático inválidas: DHCP em uso. Verifique os campos abaixo.",
   "sip_fb_dash": "O endereço estático {ip} não teve resposta do gateway {gw} nem do pool, então o minerador obteve um endereço pelo DHCP do roteador para continuar acessível. Verifique as configurações estáticas; o próximo reinício tenta o endereço estático de novo.",
   "evk_net": "Rede",
-  "evd_static_ip_fallback": "IPv4 estático {ip} em {if}: sem resposta do gateway {gw} nem do pool por {s} s, de volta ao DHCP até o próximo reinício"
+  "evd_static_ip_fallback": "IPv4 estático {ip} em {if}: sem resposta do gateway {gw} nem do pool por {s} s, de volta ao DHCP até o próximo reinício",
+  "cg_title": "Grupos de núcleos",
+  "cg_active": "Grupos de núcleos ativos",
+  "cg_checking": "verificando… {p} %",
+  "cg_silent": "ASIC {c}: grupos de núcleos sem nonces: {g}",
+  "cg_details": "Detalhes",
+  "cg_cell": "Grupo de núcleos {g}: {n} nonces",
+  "cg_note": "Nonces por grupo de núcleos desde a inicialização dos chips; mais claro significa mais. A verificação acima avalia janelas de 20 nonces por grupo: um grupo sem nenhum em uma janela completa parou.",
+  "evd_cores_silent": "chip {c}: {n} grupos de núcleos sem nonces (núcleos {g})",
+  "evd_cores_back": "chip {c}: todos os {of} grupos de núcleos ativos novamente"
 }

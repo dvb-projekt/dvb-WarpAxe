@@ -34,70 +34,71 @@ impl Verdict {
     }
 }
 
-/// The check for one chip.
-#[derive(Debug, Clone)]
+/// The check for one chip. A window keeps one bit per core group (had
+/// a nonce or not), so the check costs 56 bytes a chip and a nonce a
+/// few instructions: it runs in the mining loop for every nonce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoreWatch {
-    ids: &'static [(u8, u8)],
-    groups: u16,
-    window: [u32; 128],
+    /// The core numbers the profile lists, bit `n` for core `n`.
+    listed: u128,
+    /// Of those, the ones with a nonce in the current window.
+    heard: u128,
     in_window: u32,
     last: Option<Verdict>,
+}
+
+impl Default for CoreWatch {
+    /// No core numbers: nothing is judged.
+    fn default() -> Self {
+        CoreWatch::new(&[])
+    }
 }
 
 impl CoreWatch {
     /// A check over the core numbers in `ids` (inclusive ranges, below
     /// 128). Empty `ids`: nothing is judged.
-    pub fn new(ids: &'static [(u8, u8)]) -> Self {
-        let groups = ids
-            .iter()
-            .map(|&(a, b)| u16::from(b.min(127).saturating_sub(a)) + 1)
-            .sum::<u16>()
-            * u16::from(!ids.is_empty());
+    pub fn new(ids: &[(u8, u8)]) -> Self {
+        let listed = ids.iter().fold(0u128, |m, &(a, b)| {
+            (a..=b.min(127)).fold(m, |m, c| m | 1 << c)
+        });
         CoreWatch {
-            ids,
-            groups,
-            window: [0; 128],
+            listed,
+            heard: 0,
             in_window: 0,
             last: None,
         }
     }
 
-    fn listed(&self, core: u8) -> bool {
-        self.ids.iter().any(|&(a, b)| (a..=b).contains(&core))
-    }
-
     /// Core groups the profile lists (0: no check).
     pub fn groups(&self) -> u16 {
-        self.groups
+        self.listed.count_ones() as u16
     }
 
     /// A nonce from `core`. Returns true when this nonce completed a
     /// window and a new verdict is out.
     pub fn seen(&mut self, core: u8) -> bool {
-        if self.groups == 0 || core >= 128 || !self.listed(core) {
+        if core >= 128 || self.listed >> core & 1 == 0 {
             return false;
         }
-        self.window[usize::from(core)] = self.window[usize::from(core)].saturating_add(1);
+        self.heard |= 1 << core;
         self.in_window += 1;
         if self.in_window < self.window_size() {
             return false;
         }
-        let silent_mask = (0u8..128)
-            .filter(|&c| self.listed(c) && self.window[usize::from(c)] == 0)
-            .fold(0u128, |m, c| m | 1 << c);
+        let silent_mask = self.listed & !self.heard;
         self.last = Some(Verdict {
-            groups: self.groups,
-            active: self.groups - silent_mask.count_ones() as u16,
+            groups: self.groups(),
+            active: self.groups() - silent_mask.count_ones() as u16,
             silent_mask,
         });
-        self.window = [0; 128];
+        self.heard = 0;
         self.in_window = 0;
         true
     }
 
     /// Nonces a window holds.
     pub fn window_size(&self) -> u32 {
-        u32::from(self.groups) * EXPECTED_PER_GROUP
+        u32::from(self.groups()) * EXPECTED_PER_GROUP
     }
 
     /// How far the current window is, 0–100 %.
@@ -177,5 +178,13 @@ mod tests {
         assert!(!e.seen(0));
         assert_eq!((e.window_size(), e.progress_pct()), (0, 0));
         assert!(e.verdict().is_none());
+        assert_eq!(CoreWatch::default(), e);
+    }
+
+    #[test]
+    fn ranges_past_127_or_overlapping_count_each_core_once() {
+        assert_eq!(CoreWatch::new(&[(120, 200)]).groups(), 8);
+        assert_eq!(CoreWatch::new(&[(0, 10), (5, 15)]).groups(), 16);
+        assert!(core::mem::size_of::<CoreWatch>() <= 96);
     }
 }

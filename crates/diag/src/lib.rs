@@ -20,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cores;
 pub mod dump;
 pub mod events;
 pub mod heartbeat;

@@ -265,6 +265,21 @@ pub fn system_info() -> serde_json::Value {
     // ten minutes), and the domains left alone after three resets that
     // did not hold (until a new clock or voltage, or the next boot).
     // Chips and domains from 0.
+    // The core-group check, per chip from 0 (absent on a chip whose
+    // profile lists no core numbers, the BM1368): the groups, how many
+    // had a nonce in the last full window of 20 nonces a group and the
+    // core numbers that had none (both null until the first window is
+    // full), and how far the current window is, percent. The counts
+    // behind it: `/api/v1/chip/cores`.
+    let groups = miner::core_groups(m.chips);
+    if !groups.is_empty() {
+        v["coreGroups"] = groups
+            .iter()
+            .map(|(n, verdict, pct)| {
+                warpaxe_diag::cores::info(*n, verdict.map(|v| (v.active, v.silent_mask)), *pct)
+            })
+            .collect();
+    }
     // A clock of its own per chip: the offsets as set (MHz added to
     // `frequency` per chip from 0; empty = none) and the clock every
     // chip runs at now, MHz on the PLL's grid, in the order of
@@ -1198,15 +1213,18 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         )
     })?;
 
-    // Diagnostics, not in the UI: which cores the nonces came from since
-    // the chain started, per chip (?chip=N for one).
+    // Which cores the nonces came from since the chain started, per chip
+    // (?chip=N for one), and the core numbers the chip has (`coreIds`,
+    // inclusive ranges; empty = unknown): the dashboard's heatmap under
+    // the core-group line. The rest is diagnostics.
     server.fn_handler("/api/v1/chip/cores", Method::Get, |req| {
         diag::HTTP_HITS.fetch_add(1, Ordering::Relaxed);
         let uri = req.uri().to_string();
         let all = miner::core_hist();
         let body = match query_num(&uri, "chip") {
             Some(c) => match all.get(c as usize) {
-                Some(h) => json!({"chip": c, "uptime": diag::uptime_s(), "nonces": h.nonces, "cores": h.cores, "smallCores": h.small_cores}),
+                Some(h) => json!({"chip": c, "uptime": diag::uptime_s(), "nonces": h.nonces, "cores": h.cores, "smallCores": h.small_cores,
+                    "coreIds": warpaxe_diag::cores::ids(board::chip().core_ids)}),
                 None => return reply_json(req, 404, &json!({"error": "no such chip"})),
             },
             // The whole chain, with the nonces' bits 24..17 for the
@@ -1230,7 +1248,8 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
                         json!({"bits": b, "count": n, "chip": chip})
                     })
                     .collect();
-                json!({"uptime": diag::uptime_s(), "chips": all, "addressBits": bits, "addressInterval": interval})
+                json!({"uptime": diag::uptime_s(), "chips": all, "coreIds": warpaxe_diag::cores::ids(profile.core_ids),
+                    "addressBits": bits, "addressInterval": interval})
             }
         };
         reply_json(req, 200, &body)

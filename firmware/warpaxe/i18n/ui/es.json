@@ -767,5 +767,14 @@
   "sip_inv": "Los ajustes de IPv4 estática no son válidos: se usa DHCP. Revisa los campos de abajo.",
   "sip_fb_dash": "La dirección estática {ip} no obtuvo respuesta de la puerta de enlace {gw} ni del pool, así que el minero tomó una dirección del DHCP del router para seguir accesible. Revisa los ajustes estáticos; en el siguiente reinicio se vuelve a probar la dirección estática.",
   "evk_net": "Red",
-  "evd_static_ip_fallback": "IPv4 estática {ip} en {if}: sin respuesta de la puerta de enlace {gw} ni del pool durante {s} s, de vuelta a DHCP hasta el siguiente reinicio"
+  "evd_static_ip_fallback": "IPv4 estática {ip} en {if}: sin respuesta de la puerta de enlace {gw} ni del pool durante {s} s, de vuelta a DHCP hasta el siguiente reinicio",
+  "cg_title": "Grupos de núcleos",
+  "cg_active": "Grupos de núcleos activos",
+  "cg_checking": "comprobando… {p} %",
+  "cg_silent": "ASIC {c}: grupos de núcleos sin nonces: {g}",
+  "cg_details": "Detalles",
+  "cg_cell": "Grupo de núcleos {g}: {n} nonces",
+  "cg_note": "Nonces por grupo de núcleos desde el arranque de los chips; más claro significa más. La comprobación de arriba evalúa ventanas de 20 nonces por grupo: un grupo sin ninguno en una ventana completa se ha parado.",
+  "evd_cores_silent": "chip {c}: {n} grupos de núcleos sin nonces (núcleos {g})",
+  "evd_cores_back": "chip {c}: los {of} grupos de núcleos vuelven a estar activos"
 }

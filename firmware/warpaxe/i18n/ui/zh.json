@@ -767,5 +767,14 @@
   "sip_inv": "静态 IPv4 设置无效：正在使用 DHCP。请检查下方各项。",
   "sip_fb_dash": "静态地址 {ip} 没有收到网关 {gw} 或矿池的响应，为保持可访问，矿机已从路由器的 DHCP 获取地址。请检查静态设置；下次重启会再次尝试静态地址。",
   "evk_net": "网络",
-  "evd_static_ip_fallback": "静态 IPv4 {ip}（{if}）：{s} 秒内网关 {gw} 和矿池均无响应，下次重启前改回 DHCP"
+  "evd_static_ip_fallback": "静态 IPv4 {ip}（{if}）：{s} 秒内网关 {gw} 和矿池均无响应，下次重启前改回 DHCP",
+  "cg_title": "核心组",
+  "cg_active": "活跃核心组",
+  "cg_checking": "检查中… {p} %",
+  "cg_silent": "ASIC {c}：没有 nonce 的核心组：{g}",
+  "cg_details": "详情",
+  "cg_cell": "核心组 {g}：{n} 个 nonce",
+  "cg_note": "芯片启动以来每个核心组的 nonce 数，越亮越多。上方的检查按每组 20 个 nonce 的窗口判定：整个窗口内没有 nonce 的核心组已停止工作。",
+  "evd_cores_silent": "芯片 {c}：{n} 个核心组没有 nonce（核心 {g}）",
+  "evd_cores_back": "芯片 {c}：全部 {of} 个核心组恢复活跃"
 }

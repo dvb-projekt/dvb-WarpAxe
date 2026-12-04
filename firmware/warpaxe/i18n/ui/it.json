@@ -767,5 +767,14 @@
   "sip_inv": "Impostazioni IPv4 statiche non valide: DHCP in uso. Controlla i campi qui sotto.",
   "sip_fb_dash": "Con l’indirizzo statico {ip} non è arrivata risposta né dal gateway {gw} né dal pool, quindi il miner ha preso un indirizzo dal DHCP del router per restare raggiungibile. Controlla le impostazioni statiche; al prossimo riavvio riproverà con l’indirizzo statico.",
   "evk_net": "Rete",
-  "evd_static_ip_fallback": "IPv4 statico {ip} su {if}: nessuna risposta dal gateway {gw} né dal pool per {s} s, si torna al DHCP fino al prossimo riavvio"
+  "evd_static_ip_fallback": "IPv4 statico {ip} su {if}: nessuna risposta dal gateway {gw} né dal pool per {s} s, si torna al DHCP fino al prossimo riavvio",
+  "cg_title": "Gruppi di core",
+  "cg_active": "Gruppi di core attivi",
+  "cg_checking": "verifica in corso… {p} %",
+  "cg_silent": "ASIC {c}: gruppi di core senza nonce: {g}",
+  "cg_details": "Dettagli",
+  "cg_cell": "Gruppo di core {g}: {n} nonce",
+  "cg_note": "Nonce per gruppo di core dall’avvio dei chip; più chiaro significa di più. La verifica qui sopra valuta finestre di 20 nonce per gruppo: un gruppo senza nonce in una finestra completa si è fermato.",
+  "evd_cores_silent": "chip {c}: {n} gruppi di core senza nonce (core {g})",
+  "evd_cores_back": "chip {c}: tutti i {of} gruppi di core di nuovo attivi"
 }

@@ -767,5 +767,14 @@
   "sip_inv": "Réglages IPv4 statique invalides : DHCP actif. Vérifiez les champs ci-dessous.",
   "sip_fb_dash": "L’adresse statique {ip} n’a reçu de réponse ni de la passerelle {gw} ni du pool ; pour rester joignable, le mineur a pris une adresse auprès du DHCP du routeur. Vérifiez les réglages statiques ; l’adresse statique sera retentée au prochain redémarrage.",
   "evk_net": "Réseau",
-  "evd_static_ip_fallback": "IPv4 statique {ip} sur {if} : aucune réponse de la passerelle {gw} ni du pool pendant {s} s, retour au DHCP jusqu’au prochain redémarrage"
+  "evd_static_ip_fallback": "IPv4 statique {ip} sur {if} : aucune réponse de la passerelle {gw} ni du pool pendant {s} s, retour au DHCP jusqu’au prochain redémarrage",
+  "cg_title": "Groupes de cœurs",
+  "cg_active": "Groupes de cœurs actifs",
+  "cg_checking": "vérification… {p} %",
+  "cg_silent": "ASIC {c} : groupes de cœurs sans nonce : {g}",
+  "cg_details": "Détails",
+  "cg_cell": "Groupe de cœurs {g} : {n} nonces",
+  "cg_note": "Nonces par groupe de cœurs depuis le démarrage des puces ; plus clair signifie plus. La vérification ci-dessus évalue des fenêtres de 20 nonces par groupe : un groupe sans aucun nonce sur une fenêtre complète s’est arrêté.",
+  "evd_cores_silent": "puce {c} : {n} groupes de cœurs sans nonce (cœurs {g})",
+  "evd_cores_back": "puce {c} : les {of} groupes de cœurs sont de nouveau actifs"
 }

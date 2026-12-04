@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use warpaxe_board::choice::{self, FirstStart};
+use warpaxe_chain::cores::{CoreWatch, Verdict};
 use warpaxe_chain::{
     Chain, ChipMonitor, Config as ChainConfig, DomainLatch, Event, LatchSample, LatchVerdict,
     LoneSilence, LoneVerdict, NonceWorth, Phase,
@@ -493,6 +494,14 @@ pub struct CoreHist {
     pub nonces: u32,
     pub cores: Vec<u32>,
     pub small_cores: Vec<u32>,
+    /// The core-group check over these nonces (`coreGroups` in the
+    /// info), started anew with the chain like the counts.
+    #[serde(skip)]
+    pub watch: CoreWatch,
+    /// The silent groups of the verdict last told (log and event), bit
+    /// `n` for core `n`: only a change is told again.
+    #[serde(skip)]
+    told: u128,
 }
 static CORES: Mutex<Vec<CoreHist>> = Mutex::new(Vec::new());
 
@@ -539,6 +548,8 @@ fn core_seen(chip: u8, core: u8, small: u8) {
             nonces: 0,
             cores: vec![0; 128],
             small_cores: vec![0; 16],
+            watch: CoreWatch::new(board::chip().core_ids),
+            told: 0,
         });
     }
     let h = &mut g[i];
@@ -549,6 +560,85 @@ fn core_seen(chip: u8, core: u8, small: u8) {
     if let Some(c) = h.small_cores.get_mut(usize::from(small)) {
         *c = c.saturating_add(1);
     }
+    // The core-group check: one bit and a count per nonce; a verdict
+    // once per window (20 nonces a group), and only one that differs
+    // from the last told leaves this function for the log.
+    if !h.watch.seen(core) {
+        return;
+    }
+    let Some(v) = h.watch.verdict().copied() else {
+        return;
+    };
+    if v.silent_mask == h.told {
+        return;
+    }
+    h.told = v.silent_mask;
+    drop(g);
+    core_groups_changed(chip, v);
+}
+
+/// A core-group event at most once per [`SILENT_EVENT_S`] per chip, as
+/// for a silent chip: groups at the edge of delivering would otherwise
+/// fill the event log and wear the flash. The log line and the
+/// dashboard (`coreGroups`) have every change.
+static LAST_CORES_EVENT: Mutex<[u64; 16]> = Mutex::new([0; 16]);
+
+/// A window's verdict that differs from the one before: silent core
+/// groups, other ones, or all active again. Not inlined into the mining
+/// loop: its formatting stays off the loop's frame (see
+/// [`STACK_BYTES`]) and runs only on a change.
+#[inline(never)]
+fn core_groups_changed(chip: u8, v: Verdict) {
+    use warpaxe_diag::events::detail;
+    if v.silent_mask == 0 {
+        log::info!("miner: chip {chip}: all {} core groups active again", v.groups);
+    } else {
+        let mut list = String::new();
+        for c in v.silent() {
+            use std::fmt::Write;
+            let _ = write!(list, " {c}");
+        }
+        log::warn!(
+            "miner: chip {chip}: {} of {} core groups silent in the last window, cores{list}",
+            v.groups - v.active,
+            v.groups
+        );
+    }
+    let now = diag::uptime_s();
+    let mut last = LAST_CORES_EVENT.lock().unwrap();
+    let Some(slot) = last.get_mut(usize::from(chip)) else {
+        return;
+    };
+    if *slot != 0 && now.saturating_sub(*slot) < SILENT_EVENT_S {
+        return;
+    }
+    *slot = now.max(1);
+    drop(last);
+    crate::events::record(
+        "chain",
+        if v.silent_mask == 0 {
+            detail::cores_back(chip, v.groups)
+        } else {
+            detail::cores_silent(chip, v.groups - v.active, v.silent())
+        },
+    );
+}
+
+/// The core-group check per chip, in chain order, for the info's
+/// `coreGroups`: the groups, the last window's verdict (`None` before
+/// the first) and how far the current window is, percent. One entry
+/// for each of the chain's `chips`, also for one without a nonce yet;
+/// empty where the chip's profile lists no core numbers.
+pub fn core_groups(chips: u8) -> Vec<(u16, Option<Verdict>, u8)> {
+    let fresh = CoreWatch::new(board::chip().core_ids);
+    if fresh.groups() == 0 {
+        return Vec::new();
+    }
+    let g = CORES.lock().unwrap();
+    (0..usize::from(chips).max(g.len()))
+        .map(|k| g.get(k).map_or(fresh, |h| h.watch))
+        .map(|w| (w.groups(), w.verdict().copied(), w.progress_pct()))
+        .collect()
 }
 
 /// A new clock from `PATCH /api/system`, applied live by the mining loop.
