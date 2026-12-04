@@ -79,6 +79,13 @@ pub struct Config {
     /// `d` and clock `f` is `d·2³² / (f·small_cores)`; at 20 intervals
     /// the chance of a false alarm on a healthy chip is `e⁻²⁰`.
     pub silence_factor: u32,
+    /// The silence window is never shorter than this, µs, whatever the
+    /// ticket mask: 20 s, what a Gamma had at the fixed mask of 256.
+    /// With the chip cap a slow chain's interval shrank (a Gamma at 64:
+    /// 5 s), and a short stall of the host loop would read as a silent
+    /// chip; WarpTune pauses a calibration and marks a trial failed on
+    /// a single `silentChips` above 0 (Warppool, 2026-12-04).
+    pub min_silence_us: u64,
 }
 
 impl Config {
@@ -94,6 +101,7 @@ impl Config {
             ramp_step_hz: 6_250_000,
             ramp_delay_us: 100_000,
             silence_factor: 20,
+            min_silence_us: 20_000_000,
         }
     }
 }
@@ -1436,7 +1444,8 @@ impl Chain {
         for i in 0..usize::from(self.chip_count) {
             let window = self
                 .nonce_interval_us(i)
-                .saturating_mul(u64::from(self.config.silence_factor));
+                .saturating_mul(u64::from(self.config.silence_factor))
+                .max(self.config.min_silence_us);
             let c = &mut self.chips[i];
             let since = c.last_nonce_us.unwrap_or(first);
             if !c.silent && now_us.saturating_sub(since) > window {

@@ -113,6 +113,9 @@ impl Bench {
     fn config() -> Config {
         Config {
             difficulty: 8,
+            // The bench judges silence on the nonce interval alone; the
+            // 20 s floor has its own test.
+            min_silence_us: 0,
             ..Config::for_profile(&BM1370)
         }
     }
@@ -288,6 +291,30 @@ fn a_hung_chip_is_reported_silent_and_comes_back_when_the_clock_drops() {
     assert!(b.has(|e| *e == Event::ChipBack { index: 1 }));
     assert!(!b.drv.chips()[1].silent);
     assert!(b.drv.chips()[1].nonces > 0);
+}
+
+#[test]
+fn a_hung_chip_is_silent_only_after_the_floor_however_low_the_mask() {
+    // At difficulty 8 the interval-based window is a few ms; the floor
+    // keeps it at 20 s, so a short stall reads as nothing.
+    let mut b = Bench::new(
+        2,
+        Config {
+            min_silence_us: 20_000_000,
+            ..Bench::config()
+        },
+    );
+    b.uart
+        .sim
+        .chip_mut(1)
+        .inject(Fault::HangAbove { hz: 400_000_000 });
+    b.run_until_ready(20_000);
+    b.mine_ms(3_000);
+    assert!(!b.has(|e| *e == Event::ChipSilent { index: 1 }));
+    assert!(!b.drv.chips()[1].silent);
+    b.mine_ms(18_000);
+    assert!(b.has(|e| *e == Event::ChipSilent { index: 1 }));
+    assert!(!b.has(|e| *e == Event::ChipSilent { index: 0 }));
 }
 
 #[test]
