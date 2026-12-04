@@ -1637,8 +1637,8 @@ fn device(c: &mut Canvas, pos: usize, total: usize) {
             150,
             gfx::MUTE,
             l(
-                "ESP32-S3R8 · SHA engine + CPU core · experimental",
-                "ESP32-S3R8 · SHA-Einheit + CPU-Kern · experimentell",
+                "ESP32-S3R8 · SHA engine + CPU core",
+                "ESP32-S3R8 · SHA-Einheit + CPU-Kern",
             ),
             Align::Left,
         );

@@ -121,7 +121,9 @@ pub fn system_info() -> serde_json::Value {
         // when a stop comes first, as on a Gamma Turbo held in OVERHEAT).
         "boardAsicCount": profile.asic_count,
         "boardDetect": board::detect_info(),
-        "boardModels": warpaxe_board::profile::ALL.iter().map(|p| json!({"name": p.name, "model": if p.asic_count == 0 { "WarpMiner (T-Display-S3)" } else { p.model }, "experimental": p.asic_count == 0, "tested": warpaxe_board::detect::TESTED.contains(&p.name)})).collect::<Vec<_>>(),
+        // `experimental` stays for older readers of this list; since v0.1.53
+        // no board is (the T-Display-S3 was, up to v0.1.52).
+        "boardModels": warpaxe_board::profile::ALL.iter().map(|p| json!({"name": p.name, "model": if p.asic_count == 0 { "WarpMiner (T-Display-S3)" } else { p.model }, "experimental": false, "tested": warpaxe_board::detect::TESTED.contains(&p.name)})).collect::<Vec<_>>(),
         "nominalVoltage": profile.nominal_voltage_v, "maxPower": choices().max_power_w,
         "power": b.power_w, "powerEstimated": b.power_estimated, "hasFan": profile.has_fan(), "hasVr": b.has_vr, "voltage": b.vin_mv, "current": b.iout_ma,
         // The supply under load (`warpaxe_board::psu_sag`): input voltage at

@@ -11,7 +11,7 @@
 //! without a signature still installs for now, marked unsigned; that
 //! tolerance goes once every published release carries one.
 //!
-//! The T-Display-S3 (the devkit, experimental) updates the same way but
+//! The T-Display-S3 (the devkit, no ASIC) updates the same way but
 //! is offered only a release that ran on it: the release's fourth asset
 //! `tested-on.txt` lists the profile ids the image was soaked on, one
 //! per line (`tools/release-firmware.sh` writes it, the devkit's line

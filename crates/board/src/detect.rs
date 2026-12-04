@@ -58,6 +58,9 @@ pub const TESTED: &[&str] = &[
     "nerdaxe-gaia",
     "nerdnos",
     "bitaxe-naja-duo",
+    // The bare T-Display-S3 (no ASIC): our devkit has run every release
+    // and candidate since v0.1.18 (2026-10-07).
+    "t-display-s3",
 ];
 
 /// The outcome of a first-start detection.
@@ -863,5 +866,8 @@ mod tests {
             Detection::Choose(&[], "no known chips answered")
         );
         assert!(TESTED.contains(&NERDNOS.name));
+        // Tested since v0.1.53 and still only offered (above): an NMAxe on
+        // NMMiner looks the same from the bus.
+        assert!(TESTED.contains(&"t-display-s3"));
     }
 }

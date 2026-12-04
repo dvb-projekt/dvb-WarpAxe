@@ -51,7 +51,7 @@
  "UPTIME": "LAUFZEIT",
  "Candidates": "Kandidaten",
  "Best diff": "Beste Diff",
- "ESP32-S3R8 · SHA engine + CPU core · experimental": "ESP32-S3R8 · SHA-Einheit + CPU-Kern · experimentell",
+ "ESP32-S3R8 · SHA engine + CPU core": "ESP32-S3R8 · SHA-Einheit + CPU-Kern",
  "Effective": "Ausbeute",
  "Restart clock": "Neustart-Takt",
  "Shutdown {h} °C": "Abschaltung {h} °C",

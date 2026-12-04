@@ -5,7 +5,7 @@
 <p align="center">
   <strong>Open-source Rust firmware for BM1370, BM1373 and BM1397 Bitcoin miners</strong><br>
   Runs on Bitaxe Gamma · NerdQAxe++ · NerdOCTAXE-γ · NerdAxe Gaia · BitForge Nano · NerdNOS · Bitaxe Naja Duo<br>
-  <a href="#supported-boards">profiles for 7 more boards</a> · experimental on the T-Display-S3 · Stratum V1 + V2 · AxeOS-compatible API · Signed online updates
+  <a href="#supported-boards">profiles for 7 more boards</a> · also the T-Display-S3 without an ASIC · Stratum V1 + V2 · AxeOS-compatible API · Signed online updates
 </p>
 
 <p align="center">
@@ -1025,7 +1025,7 @@ back at any time with `GET /api/v1/display/frame`.
 | NerdAxe Gaia | 1× BM1373 | TPS546 (12 V) | **runs** since 2026-09-29; at 420 MHz / 960 mV the pool counts 102% of the expected rate, as with its stock firmware, but the core then draws 31–33 A against the regulator's 33 A limit, so ours runs at 380 MHz / 960 mV (31 A); clock and voltage capped at 420 MHz / 970 mV; since v0.1.16 its regulator runs in the range the board is strapped for (0.5–1.5 V); taken on the first start since v0.1.35 (TPS546 and EMC2101 on the Nerd pins with 12 V at the regulator; the same parts at 5 V are a NerdAxe Gamma) |
 | NerdQX (Q1370 / Q1373) | 4× BM1370 / BM1373 | TPS53647 or, on the Q1373, the 6-phase TPS53667 | profile only, not run yet |
 | NerdNOS (T-Display-S3 carrier, rev 1.3) | 1× BM1397 | TPS566247, fixed by resistors (about 1.4 V), enabled by the firmware | **runs** since 2026-10-08: at 300 MHz the pool counted ≈190 GH/s over an hour, the stock firmware ≈180 GH/s on the same pool and clock (±6–9% each); ours runs there, at about 73 °C with a case fan (the board has none of its own); after an overheat stop it comes back one clock step lower; the clock is set by hand, the temperature comes from a thermistor, the power is an estimate; taken on the first start when the thermistor on GPIO2 and the 1.4 V rail on GPIO3 both answer (the buck switched on for 150 ms for the reading, the chip held in reset); the chip runs only from the carrier's own USB-C. Details: [`docs/03`](docs/03-NerdNOS-BM1397-against-the-references.md) |
-| LilyGO T-Display-S3 (NerdMiner hardware) | none: the ESP32-S3's SHA unit and one CPU core | none (USB power) | **experimental**, see below |
+| LilyGO T-Display-S3 (NerdMiner hardware) | none: the ESP32-S3's SHA unit and one CPU core | none (USB power) | **runs** since 2026-10-07 (v0.1.18) on our bench, with every release and candidate since; about 340 kH/s; marked tested in the web UI since v0.1.53, see below |
 
 Boards marked "profile only" have pins, regulator window and limits taken
 from their stock firmware, but nobody has run WarpAxe on one yet. Please
@@ -1046,7 +1046,7 @@ keeps that choice; set it back by hand. Boards whose firmware keeps
 none of AxeOS's settings (an NMAxe with NMMiner, for one) are not recognised by the
 installer: check the list above before you flash.
 
-### Experimental: the T-Display-S3 without an ASIC
+### The T-Display-S3 without an ASIC
 
 > ⚠️ **Hot to the touch.** Hashing all the time, the T-Display-S3 gets to
 > about 60 °C on its back. Put it in a case before you leave it running,
@@ -1059,7 +1059,9 @@ and a software loop on the other, together about 340 kH/s on USB power
 (`docs/06-Devkit-S3-SHA-Peripheral.md` has the measurements).
 That is a lottery ticket, not a miner: at today's network difficulty the
 expected time to a block is far longer than the age of the universe.
-It is marked experimental. It takes online updates like every other
+It has run on our devkit with every release and candidate since v0.1.18
+and has been marked tested since v0.1.53 (one unit so far, ours). It
+takes online updates like every other
 board, but only releases that ran on a T-Display-S3 before they were
 published: a release lists the boards it was tested on in
 `tested-on.txt`, and the T-Display-S3 shows a newer one without it as

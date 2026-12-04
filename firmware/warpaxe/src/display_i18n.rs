@@ -47,8 +47,8 @@ static ES: &[(&str, &str)] = &[
     ("Domains", "Dominios"),
     ("EFFICIENCY", "EFICIENCIA"),
     (
-        "ESP32-S3R8 · SHA engine + CPU core · experimental",
-        "ESP32-S3R8 · motor SHA + núcleo CPU · experimental",
+        "ESP32-S3R8 · SHA engine + CPU core",
+        "ESP32-S3R8 · motor SHA + núcleo CPU",
     ),
     ("Effective", "Rendimiento"),
     ("Errors", "Errores"),
@@ -208,8 +208,8 @@ static FR: &[(&str, &str)] = &[
     ("Domains", "Domaines"),
     ("EFFICIENCY", "EFFICACITÉ"),
     (
-        "ESP32-S3R8 · SHA engine + CPU core · experimental",
-        "ESP32-S3R8 · moteur SHA + cœur CPU · expérimental",
+        "ESP32-S3R8 · SHA engine + CPU core",
+        "ESP32-S3R8 · moteur SHA + cœur CPU",
     ),
     ("Effective", "Rendement"),
     ("Errors", "Erreurs"),
@@ -363,8 +363,8 @@ static IT: &[(&str, &str)] = &[
     ("Domains", "Domini"),
     ("EFFICIENCY", "EFFICIENZA"),
     (
-        "ESP32-S3R8 · SHA engine + CPU core · experimental",
-        "ESP32-S3R8 · motore SHA + core CPU · sperimentale",
+        "ESP32-S3R8 · SHA engine + CPU core",
+        "ESP32-S3R8 · motore SHA + core CPU",
     ),
     ("Effective", "Effettivo"),
     ("Errors", "Errori"),
@@ -521,8 +521,8 @@ static PT: &[(&str, &str)] = &[
     ("Domains", "Domínios"),
     ("EFFICIENCY", "EFICIÊNCIA"),
     (
-        "ESP32-S3R8 · SHA engine + CPU core · experimental",
-        "ESP32-S3R8 · motor SHA + núcleo CPU · experimental",
+        "ESP32-S3R8 · SHA engine + CPU core",
+        "ESP32-S3R8 · motor SHA + núcleo CPU",
     ),
     ("Effective", "Efetivo"),
     ("Errors", "Erros"),
