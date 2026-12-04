@@ -374,7 +374,7 @@
   "overheat_s_novr": "Au-delà, la puce s’arrête jusqu’à avoir refroidi de 10 °C",
   "clock_step_note": "Fréquence abaissée de {from} à {to} MHz après une surchauffe à {at}. Après un redémarrage, elle revient à la valeur réglée de {cfg} MHz.",
   "hc_yield": "rendement",
-  "hc_err_rehash": "Cette puce n’a pas de compteur d’erreurs : on compte ici les nonces qui manquent la cible de la puce quand le firmware les recalcule. Il s’agit presque toujours d’une erreur de calcul de la puce.",
+  "hc_err_rehash": "Cette puce n’a pas de compteur d’erreurs : on compte ici les nonces qui n’atteignent pas la cible propre de la puce quand le firmware les recalcule. Il s’agit presque toujours d’une erreur de calcul de la puce.",
   "usbSubnet": "Adresse USB (192.168.x.1)",
   "usb_subnet_s": "Pour un deuxième WarpAxe sur le même ordinateur, indiquez ici un autre numéro.",
   "ipv6": "IPv6",
@@ -775,7 +775,7 @@
   "cg_silent": "ASIC {c} : groupes de cœurs sans nonce : {g}",
   "cg_details": "Détails",
   "cg_cell": "Groupe de cœurs {g} : {n} nonces",
-  "cg_note": "Nonces par groupe de cœurs depuis le démarrage des puces ; plus clair signifie plus. La vérification ci-dessus évalue des fenêtres de 20 nonces par groupe : un groupe sans aucun nonce sur une fenêtre complète s’est arrêté.",
-  "evd_cores_silent": "puce {c} : aucun nonce de {n} de ses groupes de cœurs (cœurs {g})",
+  "cg_note": "Nonces par groupe de cœurs depuis le démarrage des puces ; plus c’est clair, plus il y en a ; jaune : bien en dessous de la moyenne de la puce ; rouge : aucun. La vérification ci-dessus évalue une fenêtre dès que chaque groupe aurait dû avoir 20 nonces : un groupe sans aucun nonce dans cette fenêtre s’est arrêté.",
+  "evd_cores_silent": "puce {c} : aucun nonce de {n} de ses groupes de cœurs (groupes {g})",
   "evd_cores_back": "puce {c} : les {of} groupes de cœurs sont de nouveau actifs"
 }

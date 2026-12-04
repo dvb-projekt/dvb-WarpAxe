@@ -775,7 +775,7 @@
   "cg_silent": "ASIC {c}: grupos de núcleos sem nonces: {g}",
   "cg_details": "Detalhes",
   "cg_cell": "Grupo de núcleos {g}: {n} nonces",
-  "cg_note": "Nonces por grupo de núcleos desde a inicialização dos chips; mais claro significa mais. A verificação acima avalia janelas de 20 nonces por grupo: um grupo sem nenhum em uma janela completa parou.",
-  "evd_cores_silent": "chip {c}: sem nonces de {n} dos seus grupos de núcleos (núcleos {g})",
+  "cg_note": "Nonces por grupo de núcleos desde a inicialização dos chips; quanto mais claro, mais nonces; amarelo, muito abaixo da média do chip; vermelho, nenhum. A verificação acima avalia uma janela quando cada grupo já deveria ter 20 nonces: um grupo sem nenhum nela parou.",
+  "evd_cores_silent": "chip {c}: sem nonces de {n} dos seus grupos de núcleos (grupos {g})",
   "evd_cores_back": "chip {c}: todos os {of} grupos de núcleos ativos novamente"
 }
