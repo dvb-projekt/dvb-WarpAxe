@@ -5,7 +5,7 @@
 <p align="center">
   <strong>Open-source Rust firmware for BM1370, BM1373 and BM1397 Bitcoin miners</strong><br>
   Runs on Bitaxe Gamma · NerdQAxe++ · NerdOCTAXE-γ · NerdAxe Gaia · BitForge Nano · NerdNOS · Bitaxe Naja Duo<br>
-  <a href="#supported-boards">profiles for 7 more boards</a> · also the T-Display-S3 without an ASIC · Stratum V1 + V2 · AxeOS-compatible API · Signed online updates
+  <a href="#supported-boards">profiles for 8 more boards</a> · also the T-Display-S3 without an ASIC · Stratum V1 + V2 · AxeOS-compatible API · Signed online updates
 </p>
 
 <p align="center">
@@ -1019,6 +1019,7 @@ back at any time with `GET /api/v1/display/frame`.
 | BitForge Nano (800) | 2× BM1370 | TPS546 + INA260 | **runs** since 2026-09-29 (ForgeOS's Medium preset 525 MHz / 1150 mV: 2.19 TH/s at 43–45 W; 625 MHz / 1160 mV: 2.53 TH/s at 37–38 A, just below ForgeOS v1.7's Power preset of 636 MHz / 1160 mV (610 MHz / 1200 mV since v1.8)); taken on the first start since v0.1.35 (its PCA9544 mux and INA260 exist on no other board); since v0.1.36 its regulator limits (38 / 40 A, 13.5 V input) and chip diode scale are ForgeOS's ([`docs/08`](docs/08-Temperature-stop-limits-against-the-stock-firmware.md)) |
 | Bitaxe Gamma Duo (650) | 2× BM1370 | TPS546 | profile; runs at a user's since 2026-09-30 (v0.1.10), not on our bench; free clock values with `?oc` as on the Gamma |
 | Bitaxe Gamma Turbo (801) | 2× BM1370 | 2× TPS546 | profile; runs at a user's since 2026-10-01 (v0.1.11), not on our bench (a pair at 850 MHz / 1250 mV under AXP90 coolers; both chips' diodes read since v0.1.42, the start without a false overheat stop since v0.1.43, the diodes counted only once the chips run since v0.1.44); free clock values with `?oc` as on the Gamma |
+| Ustarminer Gamma 601a (ex StarMiner) | 1× BM1370 | TPS546 (12 V input) | profile since v0.1.53; runs at a user's since 2026-11-21 (test builds), not on our bench; its OLED is mounted the other way round, which the profile knows |
 | Bitaxe Naja Duo (1201) | 2× BM1373 | 2× TPS546 (two domains) | **runs** since 2026-11-12 (v0.1.44, on our bench; marked tested in the web UI since v0.1.51); the chips come up with ESP-Miner's BM1373 init (3 MBaud, the IO strength for the end of each voltage domain), the same init at 1 MBaud and NerdOS's behind it as fallbacks (`chipInit`), the chip's 6904 small cores (counted from the core grid since v0.1.51; both chips' counters read about 6900, as the Gaia's) and a 50 °C fan target; one silent chip restarts the chain as on the other boards since v0.1.51 (reported only before that; since v0.1.51 the chip is read from nonce bits 22..16, where the BM1373 puts it, not from bit 24); the self-test reads both regulator phases; AxeOS's display rotation taken over the right way up since v0.1.44; clock options up to 550 MHz and the core voltage capped at 1120 mV since v0.1.45 (WarpTune's Max ceiling; a higher stored voltage is set to 1120 mV at start); free values up to 600 MHz, the maker's documented overclock (600 MHz / 1120 mV; on our bench it ran 2.6 h, with the regulator at 84 °C without a rear fan) |
 | Bitaxe Gamma Hex (1300) | 6× BM1370 | 4× TPS546 (two domains) | profile only, not run yet; only the EMC2103's diode 2 is read as the chip temperature (ESP-Miner also acts on diode 1: to be settled before its first run) |
 | NerdAxe Gamma | 1× BM1370 | TPS546 | profile only, not run yet |
@@ -1038,11 +1039,12 @@ TinyChipHub's Zyber boards (8S, 8G, 8G+, 12G: one regulator for four
 voltage domains in series, no profile in WarpAxe). Since
 v0.1.47 the installer page recognises them from the settings their stock
 firmware keeps and stops before it writes anything, and the firmware
-names them on its first start and leaves their chips off. Since v0.1.48
-the same goes for the StarMiner (board version 601a), a Gamma fed with
-12 V: the Gamma profile sets its regulator up for 5 V, which then shuts
-off. A StarMiner already set up as a Gamma under an earlier version
-keeps that choice; set it back by hand. Boards whose firmware keeps
+names them on its first start and leaves their chips off. The Ustarminer
+Gamma 601a (sold as StarMiner until December 2026), a Gamma fed with
+12 V, was refused the same way from v0.1.48 to v0.1.52 (the Gamma profile
+sets its regulator up for 5 V, which then shuts off) and has its own
+profile since v0.1.53. One already set up as a Gamma under an earlier
+version keeps that choice; set it to its own profile by hand. Boards whose firmware keeps
 none of AxeOS's settings (an NMAxe with NMMiner, for one) are not recognised by the
 installer: check the list above before you flash.
 

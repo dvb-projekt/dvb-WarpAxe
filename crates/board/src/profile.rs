@@ -765,7 +765,10 @@ pub const BITAXE_GAMMA_TURBO: Profile = Profile {
 /// 2026-11-20).
 pub const BITAXE_STARMINER: Profile = Profile {
     name: "bitaxe-starminer",
-    model: "StarMiner (Gamma 601a, 12 V)",
+    // The maker renamed its brand StarMiner to Ustarminer (December 2026,
+    // ustarminer.com); the hardware stays the same.
+    // The OLED logo slide shows the first 21 characters: the brand and board.
+    model: "Ustarminer Gamma 601a (ex StarMiner, 12 V)",
     vr: Vr::Tps546(tps546::Config::STARMINER_12V),
     nominal_voltage_v: 12,
     // Its OLED is mounted the other way round: upside down with the
