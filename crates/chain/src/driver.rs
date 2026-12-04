@@ -680,12 +680,16 @@ impl Chain {
         uart: &mut U,
         difficulty: u32,
     ) -> Result<(), Error<U::Error>> {
-        self.difficulty = difficulty;
+        // The mask counts only once it is written: a failed write keeps
+        // the old one, which the chips still filter at (the nonce worth
+        // and the error count follow `difficulty()`).
         self.write_all(
             uart,
             reg::TICKET_MASK,
             regs::ticket_mask(f64::from(difficulty)),
-        )
+        )?;
+        self.difficulty = difficulty;
+        Ok(())
     }
 
     /// Ask every chip for its hash counters (total, domains, errors);

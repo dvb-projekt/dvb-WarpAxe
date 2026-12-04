@@ -374,7 +374,7 @@
   "overheat_s_novr": "Se il chip supera questo valore, si ferma finché non si è raffreddato di 10 °C",
   "clock_step_note": "Frequenza abbassata da {from} a {to} MHz dopo un surriscaldamento alle {at}. Al riavvio riparte da {cfg} MHz.",
   "hc_yield": "effettivo",
-  "hc_err_rehash": "Questo chip non ha un contatore di errori: qui si contano i nonce che, ricalcolati dal firmware, non raggiungono l’obiettivo del chip stesso. In quei casi il chip ha sbagliato il calcolo.",
+  "hc_err_rehash": "Questo chip non ha un contatore di errori: qui si contano i nonce che, ricalcolati dal firmware, non raggiungono l’obiettivo del chip stesso. Quasi sempre si tratta di un errore di calcolo del chip.",
   "usbSubnet": "Indirizzo USB (192.168.x.1)",
   "usb_subnet_s": "Per un secondo WarpAxe sullo stesso computer serve un numero diverso qui.",
   "ipv6": "IPv6",

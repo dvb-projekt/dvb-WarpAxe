@@ -997,6 +997,7 @@ fn run(mut uart: ChipUart) {
         update(|s| {
             s.phase = "INIT".into();
             s.difficulty = pool_diff;
+            s.nonce_errors = [0; warpaxe_chain::MAX_CHIPS];
         });
         log::info!(
             "miner: chain start, target {start_mhz} MHz, difficulty {pool_diff}, {} init",
