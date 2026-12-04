@@ -489,7 +489,7 @@
   "swe_so_unknown": "raison inconnue",
   "sw_cg_s": "Un Avalon expose l’API cgminer sur le port 4028, qu’un navigateur ne peut pas joindre. Ce mineur lit à sa place son résumé, ses statistiques et ses pools — en lecture seule, au plus une fois toutes les 10 s — et les transmet à cette page.",
   "sw_reading": "lecture…",
-  "sw_via": "via ce mineur",
+  "sw_via": "lu par ce WarpAxe",
   "sw_fan": "Ventilateur",
   "sw_kind_avalon": "Avalon · cgminer",
   "sw_scan_skipped": "{n} adresses n’ont pas pu être interrogées pour y chercher un Avalon : le mineur n’avait plus de connexion libre. Relancez la recherche.",
