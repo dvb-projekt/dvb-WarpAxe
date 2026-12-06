@@ -19,7 +19,6 @@ pub mod gate;
 pub mod guard;
 pub mod job;
 pub mod line;
-pub mod lookup;
 pub mod message;
 pub mod outage;
 pub mod payout;

@@ -108,21 +108,6 @@ pub struct Config {
     /// the coin of the pool in use ([`Config::pool_coin`]).
     #[serde(rename = "fallbackCoinTicker")]
     pub fallback_coin_ticker: String,
-    /// Ask an explorer whether the main pool's work that is not Bitcoin
-    /// is on the coin's chain (docs/26, `lookup`); off by default: the
-    /// explorer learns the miner's address, the chain and when.
-    #[serde(rename = "coinLookup")]
-    pub coin_lookup: bool,
-    /// The same for the fallback pool.
-    #[serde(rename = "fallbackCoinLookup")]
-    pub fallback_coin_lookup: bool,
-    /// The owner's own explorer or node for the main pool's coin
-    /// (`warpaxe_stratum::lookup::OwnUrl`); empty: the built-in services.
-    #[serde(rename = "coinLookupUrl")]
-    pub coin_lookup_url: String,
-    /// The same for the fallback pool.
-    #[serde(rename = "fallbackCoinLookupUrl")]
-    pub fallback_coin_lookup_url: String,
     /// Currency of that price (a key of mempool.space `/api/v1/prices`).
     #[serde(rename = "priceCurrency")]
     pub price_currency: String,
@@ -377,10 +362,6 @@ impl Default for Config {
             price_currency: "EUR".into(),
             coin_ticker: "BTC".into(),
             fallback_coin_ticker: String::new(),
-            coin_lookup: false,
-            fallback_coin_lookup: false,
-            coin_lookup_url: String::new(),
-            fallback_coin_lookup_url: String::new(),
             update_check: true,
             frequency: 525,
             core_voltage: 1150,
@@ -767,42 +748,6 @@ pub fn record_block(
         // The tip of the coin's work says nothing about another chain's
         // block (`miner::watch_block`): its status stays unknown.
         b.status = if other { "unknown" } else { "pending" }.into();
-        b.clone()
-    };
-    if let Ok(json) = serde_json::to_string(&b) {
-        nvs_store(BLOCKS_KEY, &json);
-    }
-    store_block_info(&b);
-    true
-}
-
-/// The explorer lookup placed the last found block, whose hash is
-/// `hash`, on another chain than the job told, or on the coin's after
-/// all (docs/26): its coin and the counts follow. `false` when the
-/// stored block is another one or already reads so. From a mining
-/// thread (an NVS write).
-pub fn relabel_block(hash: &str, coin: &str, other: bool) -> bool {
-    let b = {
-        let mut g = BLOCKS.lock().unwrap();
-        let Some(b) = g.as_mut().filter(|b| {
-            !b.hash.is_empty() && b.hash == hash && (b.coin != coin || b.other != other)
-        }) else {
-            return false;
-        };
-        if b.other != other {
-            if other {
-                b.n = b.n.saturating_sub(1);
-                b.o = b.o.saturating_add(1);
-            } else {
-                b.o = b.o.saturating_sub(1);
-                b.n = b.n.saturating_add(1);
-            }
-            // Its status starts over: an other-chain block is not
-            // judged against the pool's tip, a coin block is.
-            b.status = if other { "unknown" } else { "pending" }.into();
-        }
-        b.coin = coin.into();
-        b.other = other;
         b.clone()
     };
     if let Ok(json) = serde_json::to_string(&b) {
@@ -1650,15 +1595,6 @@ impl Config {
     /// its own (empty there: the main pool's). docs/26.
     pub fn pool_coin(&self, on_fallback: bool) -> &str {
         warpaxe_stratum::coin::pool_coin(&self.coin_ticker, &self.fallback_coin_ticker, on_fallback)
-    }
-
-    /// The explorer lookup's switch and own URL of the pool in use.
-    pub fn pool_lookup(&self, on_fallback: bool) -> (bool, &str) {
-        if on_fallback {
-            (self.fallback_coin_lookup, &self.fallback_coin_lookup_url)
-        } else {
-            (self.coin_lookup, &self.coin_lookup_url)
-        }
     }
 
     /// The config as the API may show it: secrets replaced by a marker

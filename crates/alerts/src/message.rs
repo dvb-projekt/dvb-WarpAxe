@@ -74,16 +74,6 @@ pub enum Alert {
         /// whatever job is current.
         other: bool,
     },
-    /// The explorer lookup moved a block already announced (docs/26):
-    /// to another chain, or back to the coin's blocks.
-    Relabel {
-        /// Its height.
-        height: u64,
-        /// The chain the lookup named, or the family's label.
-        coin: String,
-        /// Now counted as a block on another chain.
-        other: bool,
-    },
     /// The main pool failed `fails` times: on the fallback.
     Fallback {
         /// Failed attempts.
@@ -134,7 +124,7 @@ impl Alert {
         match self {
             Alert::Test => Kind::Test,
             Alert::BestDiff { .. } => Kind::BestDiff,
-            Alert::Block { .. } | Alert::Relabel { .. } => Kind::Block,
+            Alert::Block { .. } => Kind::Block,
             Alert::Fallback { .. }
             | Alert::StaleFallback { .. }
             | Alert::Back
@@ -186,22 +176,6 @@ impl Alert {
                     si(*diff)
                 )
             }
-            Alert::Relabel {
-                height,
-                coin,
-                other: true,
-            } => format!(
-                "⚠️ {h}: correction: the explorer lookup puts the block at height {height} on another chain ({}), so it is not a block of the configured coin and is counted separately",
-                plain(coin, 12)
-            ),
-            Alert::Relabel {
-                height,
-                coin,
-                other: false,
-            } => format!(
-                "🎉 {h}: correction: the explorer lookup finds the block at height {height} on {}, so it is counted with your blocks",
-                plain(coin, 12)
-            ),
             Alert::Fallback { fails } => match fails {
                 0 | 1 => format!("↪️ {h}: main pool failed, mining on the fallback pool"),
                 n => format!("↪️ {h}: main pool failed {n} times, mining on the fallback pool"),
@@ -393,24 +367,6 @@ mod tests {
                 },
                 145.1e12,
                 "⚠️ bitaxe602: block on another chain (DGB/QBIT) at height 204400, difficulty 2.10G: the pool sent work that is not for the configured coin, so this is not a block of that coin",
-            ),
-            (
-                Alert::Relabel {
-                    height: 980_524,
-                    coin: "BSV".into(),
-                    other: true,
-                },
-                0.0,
-                "⚠️ bitaxe602: correction: the explorer lookup puts the block at height 980524 on another chain (BSV), so it is not a block of the configured coin and is counted separately",
-            ),
-            (
-                Alert::Relabel {
-                    height: 980_524,
-                    coin: "BCH".into(),
-                    other: false,
-                },
-                0.0,
-                "🎉 bitaxe602: correction: the explorer lookup finds the block at height 980524 on BCH, so it is counted with your blocks",
             ),
             (
                 Alert::Fallback { fails: 3 },

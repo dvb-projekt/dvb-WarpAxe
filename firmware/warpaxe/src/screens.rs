@@ -1938,19 +1938,7 @@ fn pool(c: &mut Canvas, pos: usize, total: usize) {
     );
     // The coin set against what the pool's work looks like (docs/26):
     // amber when they do not fit, grey when it cannot be told.
-    let set = warpaxe_stratum::coin::pool_coin(
-        &cfg.coin_ticker,
-        &cfg.fallback_coin_ticker,
-        st.using_fallback,
-    );
-    // The explorer lookup found the work's previous block on none of the
-    // chains it asked: "not BCH" (docs/26).
-    let not_set;
     let got = match st.coin_seen_label {
-        _ if st.coin_lookup == "notfound" => {
-            not_set = format!("{} {set}", l("not", "kein"));
-            not_set.as_str()
-        }
         "" => "–",
         "?" => l("not Bitcoin", "kein Bitcoin"),
         x => x,
@@ -1958,7 +1946,14 @@ fn pool(c: &mut Canvas, pos: usize, total: usize) {
     kv(
         c,
         l("Coin · pool sends", "Coin · Pool schickt"),
-        &format!("{set} · {got}"),
+        &format!(
+            "{} · {got}",
+            warpaxe_stratum::coin::pool_coin(
+                &cfg.coin_ticker,
+                &cfg.fallback_coin_ticker,
+                st.using_fallback
+            )
+        ),
         132,
         match st.coin_check {
             "mismatch" => gfx::WARN,
@@ -2668,15 +2663,6 @@ fn oled_other_block(o: &mut Oled, height: u64, chain: &str, t: f32) {
 /// `!` or `?`).
 fn oled_coin_line(st: &stratum::StratumState) -> Option<String> {
     (st.coin_check == "mismatch").then(|| match st.coin_seen_label {
-        _ if st.coin_lookup == "notfound" => {
-            let cfg = config::get();
-            let set = warpaxe_stratum::coin::pool_coin(
-                &cfg.coin_ticker,
-                &cfg.fallback_coin_ticker,
-                st.using_fallback,
-            );
-            format!("POOL NOT {set}").chars().take(21).collect()
-        }
         "?" | "" => "POOL NOT BTC".to_string(),
         x => format!("POOL {x}"),
     })

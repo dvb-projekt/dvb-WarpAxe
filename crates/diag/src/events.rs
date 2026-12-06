@@ -409,20 +409,6 @@ pub mod detail {
         )
     }
 
-    /// The explorer lookup (docs/26) placed a found block otherwise than
-    /// its job did: on another chain, `chain` a ticker or the family's
-    /// label (`other`), or on the coin's chain after all.
-    pub fn block_named(height: u64, chain: &str, other: bool) -> Detail {
-        coded(
-            if other {
-                "block_lookup_other"
-            } else {
-                "block_lookup_coin"
-            },
-            &[("h", Value::from(height)), ("chain", name(chain))],
-        )
-    }
-
     /// The pool's jobs stopped fitting the coin set (docs/26): `want`
     /// the coin set, `got` what the jobs look like.
     pub fn coin_mismatch(want: &str, got: &str) -> Detail {
@@ -865,8 +851,6 @@ pub const CODES: &[&str] = &[
     "block_orphaned",
     "block_unknown",
     "block_other",
-    "block_lookup_other",
-    "block_lookup_coin",
     "coin_mismatch",
     "coin_match",
     "pool_fallback",
@@ -980,16 +964,6 @@ pub fn english(c: &str, p: &Map<String, Value>) -> Option<String> {
         ),
         "block_other" => format!(
             "block {} found on another chain ({}): not a block of the configured coin, counted separately",
-            g("h"),
-            g("chain")
-        ),
-        "block_lookup_other" => format!(
-            "block {}: the explorer lookup puts it on another chain ({}), counted separately",
-            g("h"),
-            g("chain")
-        ),
-        "block_lookup_coin" => format!(
-            "block {}: the explorer lookup finds it on {}, counted with your blocks",
             g("h"),
             g("chain")
         ),
@@ -1432,14 +1406,6 @@ mod tests {
             (
                 detail::block_other(204_400, "DGB/QBIT"),
                 "block 204400 found on another chain (DGB/QBIT): not a block of the configured coin, counted separately",
-            ),
-            (
-                detail::block_named(204_400, "BSV", true),
-                "block 204400: the explorer lookup puts it on another chain (BSV), counted separately",
-            ),
-            (
-                detail::block_named(812_000, "BCH", false),
-                "block 812000: the explorer lookup finds it on BCH, counted with your blocks",
             ),
             (
                 detail::coin_mismatch("BTC", "BCH/BSV/XEC"),

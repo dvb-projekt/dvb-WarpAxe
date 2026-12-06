@@ -1,8 +1,9 @@
 # Blocks on another chain
 
-Status: built on branch `claude/v0154-coin-check-fd0dd6` (cut from
-`feat/adaptive-ticket-mask` at 8a71728), for v0.1.54: the offline check
-and the opt-in explorer lookup. Host tests only. No device test yet.
+Status: offline part built on branch `claude/v0154-coin-check-fd0dd6`
+(cut from `feat/adaptive-ticket-mask` at 8a71728), for v0.1.54. Host
+tests only. No device test yet. The explorer lookup is designed below and
+not built; it waits for a decision on which explorers to use.
 
 ## The problem
 
@@ -308,8 +309,7 @@ shown as such.
 
 ## Cost
 
-- **Image**: +20.8 KB for the offline check, +36.2 KB for the explorer
-  lookup with its audit fixes (below).
+- **Image**: +20.8 KB (below).
 - **RAM**: one `Seen` (1 byte) per notify and per job id kept (64), the
   classifier (8 bytes), the mismatch watch (about 24 bytes) and three
   `&'static str` in the stratum state.
@@ -341,160 +341,38 @@ Most of the firmware code is the two display screens, inlined into
 5–10 KB estimated beforehand. If room gets short, the LCD ₿ could become a
 sprite in place of the polylines; that was not tried.
 
-The explorer lookup (617e3d8 against 4dfd279; sections in the image,
-as `espflash` pads segments to 64 KB pages, which hides small changes in
-the image size):
-
-| | Sections in the image | Image | Below 0x2F0000 |
-|---|---|---|---|
-| 4dfd279 (offline check) | 3,014,536 B | 3,014,656 B | 65,536 B |
-| 617e3d8 (with the lookup) | 3,048,548 B | 3,048,672 B | 31,520 B |
-| with the audit fixes | 3,050,780 B | 3,050,896 B | 29,296 B |
-| difference to 4dfd279 | +36,244 B | | |
-
-| Part | Increase |
-|---|---|
-| Firmware crate code: the `lookup` thread with HTTP, Electrum and the planner inlined (11.0 KB), `main` (4.8 KB, the thread's start inlined), `lookup::one` (2.4 KB), the relabel in `watch_block` and config | +19.1 KB |
-| Workspace crates (`lookup`: own-URL parser, Electrum and HTTP answers, verdict, planner; events) | +9.3 KB |
-| Firmware rodata (web UI gzip, texts, service table) | +4.4 KB |
-| Other | about +1.2 KB |
-
-It is far more than the 5–10 KB estimated in the design: the Electrum
-client could not reuse the pool's `Link` (its trust slot), the HTTP path
-pulls in its own copy of the client generics, and the thread body is
-inlined whole. The audit fixes (proof per service, deadlines, heap
-guard, the correction message) added 2.2 KB. Room left below the limit:
-29.3 KB. If that gets short,
-the first things to try are `#[inline(never)]` on the thread body's
-parts and one JSON reader for both answer kinds; neither was tried.
-
-## The explorer lookup
+## The explorer lookup (designed, not built)
 
 What the job cannot tell: BCH against BSV (and against eCash without its
 fund output), and DGB against Qbit or a test network. An opt-in lookup
-can tell: it asks an explorer whether the job's previous-block hash is a
-block on a chain.
+can tell. Once per new block of a job that is not Bitcoin, ask an
+explorer of the set chain whether the job's previous-block hash is a
+block there.
 
-**Decision (6 Dec 2026):** the maintainer chose to build it, per new
-block while the switch is on, with the services below as the defaults
-and an own URL as the override.
-
-- **Rejected: a lookup only for a found block.** Drafted first, because
-  it asks far less (one request per rare find rather than about 144 a
-  day per miner on BCH) and tells the explorer less. Rejected because
-  the maintainer wants the live display: the Pool card names the chain
-  the pool sends while the miner works on it, not only after a find.
-
-What was built (`warpaxe_stratum::lookup` for the rules, host-tested;
-`firmware/warpaxe/src/lookup.rs` for the network part and the thread):
-
-- **Switch**: `coinLookup` for the main pool and `fallbackCoinLookup`
-  for the fallback pool (bool, default off), each in the Pool settings
-  under that pool's coin select. The setting of the pool in use counts.
-  The hint says what the explorer learns: the IP address, the chain and
-  when the miner mines.
-- **Own URL**: `coinLookupUrl` / `fallbackCoinLookupUrl` (empty, or up
-  to 160 characters), under the switch. It replaces the built-in
-  services (below).
-- **What is asked**:
-  - Never for Bitcoin work (class `btc`): Bitcoin is told offline.
-  - For a `cash` job, or one that is only "not Bitcoin": BCH, BSV and
-    eCash, the coin set first. For an `ecash` job: eCash only.
-  - For a `segwit` job (DGB, Qbit, FIX, a test network): nothing, as no
-    public service is known; only with an own URL. With DGB, FIX or
-    "Other" set, cash work is still looked up on BCH, BSV and eCash (no
-    service is known for those coins themselves).
-  - With an own URL only the coin set is asked (the URL is that coin's
-    node), and nothing when the coin set is BTC or "Other" (a hand-typed
-    ticker is never checked).
-  - The first chain that has the block names it; the rest are not
-    asked.
-- **When** (`lookup::Planner`):
-  - Once per new previous-block hash of work that is looked up, while
-    the switch is on; the verdicts of the last 8 are kept, so a pool
-    switching back and forth is not asked about again.
-  - For a block found on such work whose previous block has no clear
-    verdict yet (none, or "not checkable"), even in a backoff.
-  - From one background thread (`lookup`, 10 KB stack in PSRAM), one
-    lookup at a time, never on the stratum or mining threads. None
-    while an update checks, downloads or writes, while the self-test
-    runs, or while less than 60 KB of internal heap is free or its
-    largest piece is under 20 KB (the pool's own TLS must not run
-    short); the lookup waits until it is over. An update that starts
-    during a lookup is not waited for.
-  - One service gets 10 s to connect, 10 s per read and 20 s in all.
-  - A miss on a block first seen less than 60 s before is asked once
-    more after 30 s, because explorers lag a little behind the network.
-    Until then the miss is not a verdict: the Pool card keeps "asking
-    the explorer…", and a block found in that window waits for the
-    retry. A retry without a clear answer keeps the miss.
-  - After a "not checkable" lookup the next one waits 60 s, doubling
-    with each one in a row up to 30 minutes; a clear answer ends the
-    backoff. A dead explorer is asked at most twice an hour.
-  - A change of the coin, the switch or the URL in effect (also by
-    moving to the other pool, when its settings differ) forgets every
-    verdict.
-- **Answer** (`Verdict`):
-  - Found: the chain is named for sure ("BCH", "BSV").
-  - Every chain asked says it does not know the block (after the
-    retry): "not found". With the coin set among the chains asked, the
-    work is not the coin's ("not BCH"); with a coin set that was not
-    asked (BTC, DGB, FIX, Other), work on none of BCH, BSV and eCash is
-    "on none of BCH, BSV, eCash".
-  - An unreachable service, an error, a timeout, any other status or a
-    body that does not match is "not checkable" for that service, and
-    the next one is asked. "Not checkable" overall is grey, never a
-    warning, and changes nothing.
-  - **A service must prove itself** (`lookup::Proven`): its "not found"
-    counts only once it has answered "found" at least once since the
-    settings last changed; before that it is "not checkable". A
-    mistyped own URL, a node of another coin or an API path that moved
-    answers "not found" to everything, and must not turn the coin's own
-    blocks into another chain's. Most work is on the coin set, so a
-    working service proves itself with its first lookups.
-  - An HTTP answer is found when the status is 2xx and the body holds
-    an 80-byte header (160 hex characters) whose double SHA-256 is the
-    hash, Chronik's protobuf (`0a 50` and that header), or the hash as
-    a quoted JSON string (`"…"`, any case). An HTML page counts only
-    with the header, as a page may echo the hash it was asked about.
-    404 is "not found", and 400 too for WhatsOnChain. Bodies are read up
-    to 4 KB.
-  - An Electrum answer is found when `blockchain.header.get` returns a
-    header whose double SHA-256 is the hash, and "not found" on its
-    "not found" error. A server without that method is asked
-    `blockchain.block.header` with the height from the coinbase (BIP34),
-    and the hash compared: another block at that height is "not found".
-- **Effect**:
-  - The verdict replaces the family label: "Set: BCH · pool sends: BSV"
-    (match or mismatch as for any coin). "Not found" with the coin set
-    among the chains asked is a mismatch: "pool sends: not BCH" on the
-    Pool card and the LCD, "POOL NOT BCH" on the OLED.
-  - A found block takes the chain named as its coin: a block on BSV
-    work with BCH set is kept as another chain's block under `BSV`, and
-    one the lookup finds on the coin set is a coin block after all.
-    "Not found" keeps it on another chain under the family label;
-    "not checkable" keeps the offline verdict.
-  - A block found before its lookup has a clear answer is recorded with
-    the offline verdict first. When the answer comes and says
-    otherwise, a mining thread moves it (counters `n` / `o`, the last
-    block, its status) and writes the event `block_lookup_other`
-    ("block {h}: the explorer lookup puts it on another chain
-    ({chain}), counted separately") or `block_lookup_coin` ("… finds it
-    on {chain}, counted with your blocks"), with a Discord message that
-    starts "correction:" (not a second "BLOCK FOUND").
-    - Only the last block stored can be moved; an earlier one keeps its
-      label (a log line says so). Up to 4 blocks wait, each for at most
-      an hour; "not checkable" ends the wait with the offline label.
-  - It never holds back, changes or drops a share.
-- **API** (`/api/system/info`): the four settings (also written with
-  `PATCH /api/system`; an own URL that is none of the forms below is
-  refused with the reason), `coinLookupState` (`""` when nothing is
-  looked up, `pending`, `named`, `notfound`, `elsewhere`, `unclear`;
-  `unclear` also while a backoff holds the lookups) and `coinLookupBy`
-  (the service that answered, `own URL`, or empty). Both are emptied
-  when the pool session ends.
-- **Logs**: `lookup: <hash> is on BCH (bch.imaginary.cash)`, one line per
-  service that gave no clear answer, and the backoff.
+- **Switch**: `coinLookup` (bool, default off), in the Pool card under
+  the coin select. Its text says what the explorer learns.
+  - It is never used for BTC or for a job of class `btc`; Bitcoin is
+    told offline.
+  - It is never used for "Other": there is no known explorer.
+- **When**: only for a block found on work that is not Bitcoin (a block
+  on another chain, or a block of a non-BTC coin set), from a background
+  thread (not the stratum thread). The job's previous-block hash is
+  looked up on the set chain.
+  - Not once per new block of every non-Bitcoin job, as first drafted:
+    that is 144 requests a day per miner on BCH, which a fleet behind
+    one address would push past the daily caps below, and it would tell
+    the explorer about every block the miner works on.
+  - A miss on a block younger than 60 s is retried once after 30 s,
+    because explorers lag a little behind the network.
+- **Answer**:
+  - Found means the chain is named for sure ("BCH", "BSV").
+  - Not found on the set chain (after the retry) means "another chain,
+    not <set>".
+  - An unreachable explorer, an error, a timeout or any other status
+    means "not checkable": grey, never a warning, and it does not
+    change the offline verdict.
+  - The lookup only narrows the label. It never turns a block into a
+    coin block or back, and it never holds back a share.
 
 ### Recommended services (checked live on 2026-12-06)
 
@@ -550,54 +428,44 @@ works today. When Mozilla adds the Y roots, the next bundle update
 should take them in. The ECDSA chains need P-384 in mbedTLS, which the
 release build has (`CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED=y`).
 
-**Rate limits.** One lookup per new block is about 144 a day per miner
-on BCH, BSV or eCash, far below every limit for one miner. A fleet
-behind one address multiplies that: 10 miners on BSV reach Bitails'
-1000 a day, but it is only the fallback; WhatsOnChain allows 3 a second.
-The backoff keeps a refusing service from being hammered. Bitcoin work
-is never looked up, so a BTC miner whose pool only sends Bitcoin asks
-nothing.
+**Rate limits.** One lookup per found block per miner is far below
+every limit, even for a fleet behind one address: blocks on another
+chain are rare.
 
 **Own URL (override).** One field, two forms:
 
-1. `electrums://host:port` (or `electrum://` without TLS, meant for a
-   node on the LAN; a public host is not refused, but the request then
-   travels unencrypted): a Fulcrum, ElectrumX or ABC node. `server.version` with `["1.4","1.6"]`,
+1. `electrums://host:port` (or `electrum://` without TLS, LAN only): a
+   Fulcrum, ElectrumX or ABC node. `server.version` with `["1.4","1.6"]`,
    then `blockchain.header.get(hash)`. A server that does not know the
    method is asked `blockchain.block.header(height)` with the height
-   from the coinbase (BIP34), and the hash compared. The port defaults
-   to 50002 (TLS) or 50001; an IPv6 address goes in brackets.
-   - With TLS the certificate is checked against the pinned bundle, so
-     a home Fulcrum on its default self-signed certificate is always
-     "not checkable"; use `electrum://` on the LAN or a certificate
-     from a public authority.
-   - The TLS path resolves names to IPv4 only (esp-tls), so a host
-     with only an AAAA record is not reached; the plain path uses the
-     firmware's dialer with IPv6.
-2. An `https://` template with `{hash}` (`http://` for a node on the
-   LAN). Read as above; 400 is "not checkable" here, as only
-   WhatsOnChain uses it for "not found".
+   from the coinbase (BIP34), and the hash compared.
+2. An `https://` template with `{hash}`. 2xx and the hash in the body,
+   or an 80-byte header (160 hex characters) whose double SHA-256 is the
+   hash, means found; 404 (and WhatsOnChain's 400) means not found;
+   anything else is "not checkable".
 
 A set URL replaces the built-in services, and nothing else is asked.
-It is checked against the coin set for that pool only. The diagnostics
-file shows it without its query (which may hold a key).
 
 - **Cost**:
-  - One TLS session per lookup with the pinned CA bundle: HTTPS through
-    the firmware's HTTP client (as the update check), Electrum through
-    its own `EspTls` (not the pool's `Link`, whose trust slot it must
-    not touch). During the handshake that is about 40–45 KB of internal
-    RAM, as for an update check, once per new block while the switch is
-    on. On boards with little free internal heap this needs a device
-    check (see Open points).
-  - The answer is read and dropped, at most 4 KB.
-  - The thread's stack is 10 KB of PSRAM.
-  - Image: see "Image size".
+  - One TLS session per lookup, through the existing `link.rs` with the
+    pinned CA bundle. During the handshake that is about 40–45 KB of
+    internal RAM, as for an update check. The bundle must hold the
+    explorer's root; all recommended services chain to roots in it
+    (above).
+  - The answer is read and dropped, under 4 KB with a cap.
+  - About 5–10 KB of image (the client exists; this adds the URL
+    building, the verdict and the setting).
+  - Only one lookup at a time, never while an update or a self-test
+    runs.
 - **Privacy** (why it is off by default): the explorer learns the
   miner's IP address, that it mines (or is sent work of) that chain, and
-  when. One request per block is a clear pattern; BCH's lookups go to
-  one of three volunteer servers in turn, so no single one sees all of
-  them. A home-run Fulcrum server, set as the own URL, avoids this.
+  when. One request per block is a clear pattern. A home-run Fulcrum
+  server avoids this.
+
+**Open decision for the maintainer:** whether to build the lookup at
+all, with the services above as the defaults, or with the own URL only
+(no built-in services, the most private). Also whether the switch
+belongs on the Pool page or in Settings → Privacy.
 
 ## Open points
 
@@ -612,36 +480,12 @@ file shows it without its query (which may hold a key).
 - **Translations**: the strings in ES, FR, IT, PT, JA and ZH (web UI) and
   ES, FR, IT, PT (display) were written without a native-speaker
   review, which `tools/i18n-apply.py` asks for.
-- **Image room**: 29.3 KB left below 0x2F0000 after the lookup (see
-  "Image size").
-- **Read of the scope** (to confirm): "never for BTC" was built as
-  "never for Bitcoin work". With the coin set to BTC and the switch on,
-  cash work is still looked up on BCH, BSV and eCash, so the Pool card
-  can name the chain the pool sends instead of `BCH/BSV/XEC`. With an
-  own URL and BTC set nothing is asked. Lookups for a found block run
-  only while the switch is on.
-- **Pool profiles** (`/api/v1/pools`) carry the coin but not the lookup
-  settings: picking a profile keeps the switch and URL as they are. A
-  profile of another coin with an own URL of the old coin's node set
-  would then ask that node; as that node never finds the new coin's
-  blocks, it never proves itself and the lookup stays "not checkable"
-  until the URL is changed by hand. Storing both in the profile is a
-  possible follow-up.
 - **Device test** by WarpAxe #2:
   - the display demo `otherblock` on an LCD and an OLED board;
   - the dashboard against a pool that sends another chain's work (for
     example a local ckpool on testnet4 with the coin set to BTC: with a
     `tb1…` worker it must read `btc`, with a plain account name
     `segwit`);
-  - a downgrade to v0.1.53 with a stored other-chain block;
-  - the explorer lookup with the switch on, against a pool sending BCH,
-    BSV or eCash work (Pool card, LCD/OLED, a relabel after a find via
-    a test pool), and with an own `electrums://` Fulcrum;
-  - **RAM check** on the boards with the least free internal heap (the
-    TLS handshake takes about 40–45 KB of internal RAM per lookup, once
-    per new block): minimum free internal heap and largest free block
-    over an hour with the switch on, compared with it off; also during
-    an update check, which the lookup waits for but a pool reconnect
-    does not.
+  - a downgrade to v0.1.53 with a stored other-chain block.
 - **Manual and README**: the coin select, the banner and the new API
   fields still need to go into the manual at the cut.

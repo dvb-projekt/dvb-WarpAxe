@@ -22,7 +22,6 @@ mod font;
 mod gfx;
 mod history;
 mod link;
-mod lookup;
 mod market;
 mod miner;
 mod net;
@@ -596,7 +595,6 @@ fn main() {
     history::start();
     clock::start();
     market::start();
-    lookup::start();
     update::start();
     alerts::start();
     set_step("CHAIN");
