@@ -56,17 +56,17 @@ miner.
 > 6.1, on Stratum V2), NerdOCTAXE-γ (Rev 3.1, 6-phase regulator, since 28
 > September), NerdAxe Gaia and BitForge Nano (since 29 September); since
 > 8 October also a NerdNOS (BM1397), its clock set by hand, and since 12
-> November a Bitaxe Naja Duo. Seven
-> more boards have a profile; of these the Bitaxe Gamma Duo and Gamma
-> Turbo have run it at a user's; so has a NerdOCTAXE-γ v2.2 with the
+> November a Bitaxe Naja Duo. Eight
+> more boards have a profile; of these the Bitaxe Gamma Duo, the Gamma
+> Turbo and the Ustarminer Gamma 601a have run it at a user's; so has a NerdOCTAXE-γ v2.2 with the
 > 4-phase regulator — see [Supported boards](#supported-boards) before you
 > flash.
 
 ## Compared with the stock firmware
 
-As of 2026-12-02, against [ESP-Miner/AxeOS](https://github.com/bitaxeorg/ESP-Miner)
+As of 2026-12-06, against [ESP-Miner/AxeOS](https://github.com/bitaxeorg/ESP-Miner)
 v2.15.4, [ESP-Miner-NerdQAxePlus](https://github.com/shufps/ESP-Miner-NerdQAxePlus)
-(NerdOS) v1.1.2 and [ForgeOS](https://github.com/wantclue/forge-os) v1.8.1
+(NerdOS) v1.1.3 and [ForgeOS](https://github.com/wantclue/forge-os) v1.8.1
 (the BitForge Nano's firmware, built on ESP-Miner), from their source. All three
 move fast; corrections welcome.
 
@@ -90,8 +90,11 @@ move fast; corrections welcome.
 | Saved pools (more than main + fallback) | yes (up to 8; main and fallback picked from the list, then a restart) | no (main + fallback) | no (main + fallback) | yes (up to 8, each with its coin; one click makes one the main pool, no restart; AxeOS 2.15's list taken over) |
 | Who a found block pays (coinbase outputs, your share) | yes, partly (up to six outputs and the total; your share; Bitcoin addresses only, matched as text, unit BTC) | opt-in (your share and a fee check; Bitcoin addresses only, unit BTC) | yes, partly (up to six outputs and the total; your share not marked; Bitcoin addresses only, unit sats) | yes (up to 32 outputs, yours first, the rest summed; your share; the address decoded for any SHA-256 coin, CashAddr included, unit the pool's coin; "paid by the pool" for a pool account; job lines up to 512 KiB since v0.1.41) |
 | A found block | a banner ("Today is your lucky day!") with the count until dismissed, for every browser (the dismiss is stored on the miner); `blockFound` since the start and a `showNewBlock` flag; nothing kept across a restart; "!!! BLOCK FOUND !!!" on the display | nothing in the web UI (an opt-in Discord/webhook alert); `foundBlocks` since the start and `totalFoundBlocks` all time in the API, the total kept in NVS, no height or time; a full-screen image on the display until a key press | since v1.8 a banner with the block's status (waiting, built on by the pool, or left behind by the chain), time and a mempool.space link, until cleared in the settings; `blocksFound`, `lastBlockHash`, `lastBlockStatus`, `lastBlockTime` in the API, kept in NVS | a banner with height, coin and time (gold confetti) until dismissed in that browser, also after a restart; the all-time count in the best-difficulty tile; `blockFound` since the start, `blocksFoundTotal` and `lastBlock` (height, time, coin, and since v0.1.42 `hash` and `status`: pending, confirmed once the pool's next work builds on it, orphaned when the work for the next height builds on another block, unknown when the miner was offline in between) in the API, kept in NVS; the banner shows the status and the hash, with a mempool.space link for Bitcoin; entries in the event log for the find and for the status; a warp jump on the display; a block whose height does not fit Bitcoin (below 900,000) while the coin setting says BTC is flagged with a hint to check the Coin setting (since v0.1.45; coins that share Bitcoin's history, such as BCH, have similar heights and are not flagged, while regtest, signet and testnet4 always are) |
-| Chip error rate on the dashboard | yes (next to the hashrate) | no (per chip in the API since v1.1.1: `errorHashRate` in `/api/v2/dashboard`) | no | yes (next to the hashrate; per chip and domain optional) |
-| Chips that stop returning nonces | reported per chip (`hashrateMonitor`), no reaction, also not when all stop | reported per chip; with no share answer from the pool for an hour, a watchdog restarts the miner | not found | all chips silent for a minute: the chain is restarted; **one chip silent for ten minutes** while the others hash: the chain is restarted too (at most once an hour, the chip left alone after three restarts that do not hold; since v0.1.40) |
+| Chip error rate on the dashboard | yes (next to the hashrate) | no (per chip in the API since v1.1.1: `errorHashRate` in `/api/v2/dashboard`) | no | yes (next to the hashrate; per chip and domain optional); on the BM1397, which has no error counter, since v0.1.53 the nonces that miss the chip's own ticket mask on the re-hash (cgminer's HW errors, `nonceErrors`) |
+| Chips that stop returning nonces | reported per chip (`hashrateMonitor`), no reaction, also not when all stop | reported per chip; with no share answer from the pool for an hour, a watchdog restarts the miner | not found | all chips silent for a minute: the chain is restarted; **one chip silent for ten minutes** while the others hash: the chain is restarted too (at most once an hour, the chip left alone after three restarts that do not hold; since v0.1.40); since v0.1.53 a chip counts as silent after 20 s at the least, and a pause in work (a pool that dropped, a switch to the fallback) is not held against it |
+| Part of a chip that stops returning nonces (core groups) | not found | not found | not found | since v0.1.53: every nonce names its core; per chip a window of 20 expected nonces a group, a group with none has stopped (a healthy one misses a window with a chance of about e⁻²⁰); a line per chip on the dashboard with the silent core numbers, a heatmap under Details, `coreGroups` in the API, events `cores_silent` and `cores_back`; only reported; not on the BM1368 |
+| Ticket mask (how many nonces the chips report) | fixed per chip type in v2.15.4; on the main branch since PR #1955 (not yet released) from the board's expected hashrate, about one nonce a second | the pool difficulty, kept inside a fixed window per board (512–2048 on the NerdAxe Gaia) | fixed per chip type | since v0.1.53 from the expected hashrate: the largest power of two that still gives two to four nonces a second, never above the chip's old default and never below 32 (a lone BM1397 32, a Gamma 64, a NerdAxe Gaia 256); a lower pool difficulty followed once VarDiff has settled |
+| Fan percentage on the EMC2101 boards | mapped onto 0–63 while the chip reaches full duty at 46: the fan gets up to 1.37× the duty shown, full from 74 % (issue #1927, open) | as AxeOS (NerdAxe boards) | mapped onto 0–63 with the PWM divider set to 31: full duty at 62, the percentage close to the duty | since v0.1.53 mapped onto 0–46, the real full scale; stored manual and lowest speeds moved once so the fan turns as fast as before (`fanScale`) |
 | One hash domain of a chip stuck while the chip hashes | reported per domain (`hashrateMonitor`), judged in the self-test only | reported per domain, no reaction | not found | **a domain under 25 % of the chip's other domains for ten minutes**, or since v0.1.42 under 5 % three minutes after the chain came up: the chips are switched off and on (at most one intervention an hour, shared with the silent-chip restart; the domain left alone after three that do not hold, until a new clock or voltage or the next boot; since v0.1.41) |
 | Self-test | yes, instead of mining: after a factory flash (NVS flag) or with the boot key held; a mock job, 30 s hashrate and per-domain counters, core and input voltage, power, fan, temperature; stops at the first failure; PASS/FAIL on the display only | factory flash only (NVS flag), at boot before Wi-Fi: chips found vs expected; input power and core voltage as warnings; hashrate not checked; result on the display only | factory flash only (NVS flag), instead of mining: PSRAM, input, regulator, reference voltages, chips found vs expected, 5 s hashrate (at least 40 % of expected), core voltage, power; result on the two LEDs only | yes, while mining, on a click (without work from a pool the hash checks are skipped, not failed): ten checks with their figures (chips, hash counters per chip and domain, error rate, core voltage, regulator, each phase of a stacked regulator, fan, temperatures, input) in the web UI, on the display and in the API ([`docs/10`](docs/10-Self-test-diagnostics-and-event-log.md)) |
 | Diagnostics file for support | no (log download, up to 512 KB kept on the device) | no (log download of what the open log view received) | no (log download of what the open log view received) | yes: one JSON with state, settings (no passwords, addresses masked), self-test, events and the last log lines; the core dump as a second download (passwords, Wi-Fi name and worker names masked since v0.1.38, MAC addresses down to the maker's prefix since v0.1.43) |
@@ -116,7 +119,7 @@ move fast; corrections welcome.
 | Other makers' miners on the swarm page | AxeOS devices only (the browser reads `/api/system/info`) | AxeOS devices only (the browser reads `/api/system/info` and `/api/system/asic`) | AxeOS devices only (the browser reads `/api/system/info` and `/api/system/asic`) | AxeOS, NerdOS, ForgeOS, WarpAxe — and an **Avalon over the cgminer API**, found by the network search and read by the miner, read-only |
 | Web UI languages | English | 9 | English | 8 |
 | Language, tests | C; unit tests (Stratum, ASIC) in CI | C++/C | C; unit tests (Stratum, mining) in QEMU in CI | Rust; chip, chain and board drivers host-tested against a simulated chain and I²C bus |
-| Supported boards | ~20 board versions | 11 boards, plus the NerdAxe Gaia since v1.1.1 | 1 (BitForge Nano) | 7 run, 7 more with a profile (see below) |
+| Supported boards | ~20 board versions | 11 boards, plus the NerdAxe Gaia since v1.1.1 | 1 (BitForge Nano) | 7 run, 8 more with a profile (see below), and the T-Display-S3 without an ASIC |
 
 What the stock firmware offers in addition: AxeOS and NerdOS support far more
 boards and have years of use by a large community; AxeOS has a scoreboard, themes,
@@ -124,7 +127,10 @@ the BAP accessory port and Wi-Fi setup over Bluetooth; NerdOS has two-factor
 login for updates, dual-pool mining, InfluxDB/Grafana export and alerts; ForgeOS
 has dual-pool mining, Wi-Fi and pool setup over Bluetooth, and share and
 self-test signals on the Nano's two LEDs. WarpAxe is early; if you need any of
-that, stay with the stock firmware.
+that, stay with the stock firmware. NerdOS's C++ firmware is feature-frozen
+since v1.1.3 (fixes only); its successor is
+[nerd-os-rs](https://github.com/shufps/nerd-os-rs), a rewrite in Rust that
+this table does not cover yet.
 
 ## With WarpTune
 
@@ -187,7 +193,7 @@ gets from AxeOS, NerdOS, ForgeOS and WarpAxe.
 
 <p align="center">
   <img src="docs/screenshots/web-dashboard.png" alt="Dashboard: type plate with chip grid, hashrate, efficiency, shares, best difficulty, history, temperatures, fans, power, pool, hash counters per chip and domain" width="760"><br>
-  <em>Dashboard — chip grid and series colour, the hashrate with its share of the expected rate, efficiency, power, shares and best difficulty (since start and all-time), the 1 h / 3 h history; below, temperature, fans and power, and the pool with the payout of a found block; at the bottom the hash counters per chip and domain (off by default, switched on in Settings).</em>
+  <em>Dashboard — chip grid and series colour, the hashrate with its share of the expected rate, efficiency, power, shares and best difficulty (since start and all-time), the 1 h / 3 h history; below, temperature, fans and power, and the pool with the payout of a found block; at the bottom the hash counters per chip and domain (off by default, switched on in Settings), with the core-group check under them since v0.1.53 (shown on its own while the hash counters are off).</em>
 </p>
 
 <p align="center">
@@ -197,7 +203,7 @@ gets from AxeOS, NerdOS, ForgeOS and WarpAxe.
 
 <p align="center">
   <img src="docs/screenshots/web-swarm.png" alt="Swarm: the fleet's hashrate, power, efficiency and record difficulty, each miner's share, and one card per miner with sparkline and temperatures" width="760"><br>
-  <em>Swarm — every miner on the network, WarpAxe or stock firmware, read by your browser (an Avalon by this miner, over the Avalon's cgminer API): the fleet's hashrate and each miner's share of it, sparklines, chip and regulator temperatures against their limits.</em>
+  <em>Swarm — every miner on the network, WarpAxe or stock firmware, read by your browser (an Avalon by this WarpAxe, over the Avalon's cgminer API): the fleet's hashrate and each miner's share of it, sparklines, chip and regulator temperatures against their limits.</em>
 </p>
 
 <p align="center">
@@ -284,7 +290,12 @@ back at any time with `GET /api/v1/display/frame`.
   a nonce below the new mask counts at the old one, so a pool ramping up
   from difficulty 0.001 no longer inflates the hashrate), stale and duplicate
   filtering, per-chip
-  silence watchdog. A clock of its own per chip where one is set, on
+  silence watchdog (`silentChips`: a chip without a nonce for 20 of its
+  expected nonce intervals, and since v0.1.53 for 20 s at the least, so
+  a short stall of the mining loop does not read as a silent chip; the
+  time the chips sit without work (past their work timeout, until the
+  next job) is not counted, so a pool that dropped or a switch to the
+  fallback is not held against a chip). A clock of its own per chip where one is set, on
   boards with more than one chip (a BM1373 at its own address: both
   reference drivers shift it by two bits for a single-chip command,
   which reached no second chip on a Naja Duo, so its chip 1 also went
@@ -355,6 +366,27 @@ back at any time with `GET /api/v1/display/frame`.
   2026 change, and on a NerdOctaxe at 700 MHz the ESP-Miner init left
   one hash domain of a chip at 3% in four power-ups out of six, NerdOS's
   none in six ([`docs/04`](docs/04-Octaxe-Warm-Reboot-Latch.md)).
+- **Ticket mask from the expected hashrate** (since v0.1.53): the chips
+  report nonces at a mask of their own, and the pool's difficulty is
+  applied on the re-hash before a submit. That mask is now the largest
+  power of two that still gives two to four nonces a second at the
+  board's expected hashrate, never above the chip's old default (256 on
+  the BM1370 and BM1397, 4096 on the BM1373) and never below 32: a lone
+  BM1397 gets 32, a Gamma 64, one BM1373 256, the Naja Duo 512; chains of
+  two or more BM1370 get 128 or stay at 256. Before, a slow board reported
+  few nonces and its ten-minute hashrate was noisy (about ±10 % on a lone
+  BM1397, ±11.5 % on a lone BM1373). A pool difficulty below the mask is
+  followed once VarDiff has settled, as before. The pool sees no
+  difference: share difficulty, share rate and version rolling are
+  unchanged.
+- **Core-group check** (since v0.1.53): every nonce names the core that
+  found it. Per chip the nonces are collected in windows of 20 expected
+  nonces a core group; a group with none in a full window has stopped (a
+  healthy group misses a whole window with a chance of about e⁻²⁰). The
+  verdict is on the dashboard, in `coreGroups` and in the event log
+  (`cores_silent`, `cores_back`, at most once per chip in ten minutes);
+  nothing is switched for it. On the BM1370, BM1373 and BM1397; not on
+  the BM1368, whose core numbers are not known.
 - **Stratum V2** per pool: Noise handshake (secp256k1 + EllSwift,
   ChaCha20-Poly1305), extended channel, the pool's certificate checked
   against its authority key (Base58Check, as pools publish it). "Require
@@ -577,6 +609,20 @@ back at any time with `GET /api/v1/display/frame`.
   bar and in the expert settings with `?oc`). Without a
   regulator reading a NerdAxe's fan runs at 100 %, set by hand or not
   (since v0.1.50; up to v0.1.49 only with linkFans off).
+- **Fan percentage on the real scale** (EMC2101 boards: Bitaxe Gamma and
+  Gamma Duo, Ustarminer Gamma 601a, NerdAxe Gamma and Gaia, BitForge
+  Nano; since v0.1.53): the EMC2101 reaches full duty at a fan setting of
+  46, not 63. Mapped onto 0–63, as ESP-Miner still does (issue #1927),
+  the fan got up to 1.37 times the duty shown and was at full duty from
+  74 %. WarpAxe now maps 0–100 % onto 0–46. On the
+  first start of v0.1.53 the stored manual fan speed and the lowest speed
+  of the automatic control move once to the percentage that drives the
+  same fan step (25 → 33, 35 → 48, 50 → 67, 74 and up → 100), so the fan
+  turns as fast as before. The move only ever raises a percentage. The
+  config document marks it with `fanScale` (63 before, 46 after); after
+  a downgrade and an update back, the values are moved again correctly.
+  The Ustarminer's CTF2301B in the EMC2101's place is driven on its own
+  full scale, twice its PWM divider, read at init.
 - Overheat shutdown of the core voltage at the stock firmware's lines
   (Bitaxe: chip 75 °C, regulator 105 °C as AxeOS stops; BitForge Nano the
   same, as ForgeOS stops, on ForgeOS's diode scale since v0.1.36;
@@ -637,7 +683,15 @@ back at any time with `GET /api/v1/display/frame`.
   next to the expected hashrate, as AxeOS shows it; live log. Optional
   (*Settings → Dashboard*, off by default): the hash counters per chip and
   domain, a weak domain marked in colour, and a total line on boards with
-  several chips. The BM1373 has eight hash
+  several chips. On the BM1397, which has no error counter, the errors in
+  its row are the nonces that missed the chip's own ticket mask on the
+  re-hash (since v0.1.53; those still on the way from before a mask
+  raise are left out). Under the counters, or in a card of its own
+  while they are off, the core-group check (since v0.1.53): a line per
+  chip, green when every core group delivered in the last window, yellow
+  for one or two silent groups, red from three, with their core numbers;
+  "checking… n %" while the first window fills; under *Details* a heatmap
+  of the nonces per core group since the chain started. The BM1373 has eight hash
   domains, not four: WarpAxe reads all eight counters (0x88–0x8B and
   0xAC–0xAF), where AxeOS reads four and doubles them. Its error rate runs
   higher than the BM1370's (about 2.5% on a NerdAxe Gaia at its hand
@@ -673,8 +727,11 @@ back at any time with `GET /api/v1/display/frame`.
   the card the miner reads its `summary`, `estats` and `pools` — those
   reads and nothing else, one at a time, cached for 10 s, only for hosts
   on the list — and shows its work mode (Eco / Standard / Super), chip
-  temperatures, fans, power, shares and best share
-  (`GET /api/v1/swarm/cgminer?host=`, `POST`/`GET /api/v1/swarm/cgminer/scan`;
+  temperatures, fans, power, shares and best share, and why it stopped
+  only while it does not hash (since v0.1.53: the Avalon keeps the reason
+  of its last stop until it restarts, and its hashrate decides, not its
+  status text alone); the card marks it "read by this WarpAxe"
+  (API: `GET /api/v1/swarm/cgminer?host=`, `POST`/`GET /api/v1/swarm/cgminer/scan`;
   [`docs/07`](docs/07-Display-choices-and-Avalon-swarm.md)).
 - Found by name: the miner announces itself over mDNS as
   `<hostname>.local` (letters, digits and `-` of the hostname; a name
@@ -737,7 +794,14 @@ back at any time with `GET /api/v1/display/frame`.
   a nonce in the last full window of 20 nonces a group; both null until
   the first window is full) and `progress` (the current window, percent).
   Absent on a chip whose core numbers are not known (the BM1368) and
-  while the chain is stopped.
+  while the chain is stopped. Since v0.1.53.
+- `nonceErrors` in `/api/system/info`: per chip from 0 since the chain
+  start, the nonces that missed the chip's own ticket mask on the
+  re-hash (since v0.1.53; the error count on a chip without an error
+  counter, the BM1397). `boardModels` lists every board with `name`,
+  `model`, `tested` and, since v0.1.53, `cpu` (a board without chips
+  that hashes on the ESP32-S3, the T-Display-S3); `experimental` stays
+  for older readers and is false for every board.
 - States a tuner would otherwise have to guess from the power draw are in
   `/api/system/info`: `chainStopped` and `chainPhase`, `overheat_mode`,
   `overheatTrips` (stops in the last hour), `overheatCause` (hot, a lost
@@ -910,8 +974,10 @@ back at any time with `GET /api/v1/display/frame`.
   knows before it is written.
 - **Event log** across restarts: the last 32 events (restart with its
   reason, overheat stop with its cause, regulator fault, pool switch,
-  update or rollback, silent chip and a chain restart for it, a stuck
-  domain reset, no pool and a pool back, a main pool kept after a refused
+  update or rollback, silent chip and a chain restart for it, silent
+  core groups and their return (`cores_silent`, `cores_back`, since
+  v0.1.53; a firmware before it shows them as bare codes after a
+  downgrade), a stuck domain reset, no pool and a pool back, a main pool kept after a refused
   certificate, self-test result, board check, found block and its
   status) with
   time and uptime, under System, in `/api/v1/state`, `/api/v1/events` and
@@ -1026,7 +1092,7 @@ back at any time with `GET /api/v1/display/frame`.
 | BitForge Nano (800) | 2× BM1370 | TPS546 + INA260 | **runs** since 2026-09-29 (ForgeOS's Medium preset 525 MHz / 1150 mV: 2.19 TH/s at 43–45 W; 625 MHz / 1160 mV: 2.53 TH/s at 37–38 A, just below ForgeOS v1.7's Power preset of 636 MHz / 1160 mV (610 MHz / 1200 mV since v1.8)); taken on the first start since v0.1.35 (its PCA9544 mux and INA260 exist on no other board); since v0.1.36 its regulator limits (38 / 40 A, 13.5 V input) and chip diode scale are ForgeOS's ([`docs/08`](docs/08-Temperature-stop-limits-against-the-stock-firmware.md)) |
 | Bitaxe Gamma Duo (650) | 2× BM1370 | TPS546 | profile; runs at a user's since 2026-09-30 (v0.1.10), not on our bench; free clock values with `?oc` as on the Gamma |
 | Bitaxe Gamma Turbo (801) | 2× BM1370 | 2× TPS546 | profile; runs at a user's since 2026-10-01 (v0.1.11), not on our bench (a pair at 850 MHz / 1250 mV under AXP90 coolers; both chips' diodes read since v0.1.42, the start without a false overheat stop since v0.1.43, the diodes counted only once the chips run since v0.1.44); free clock values with `?oc` as on the Gamma |
-| Ustarminer Gamma 601a (ex StarMiner) | 1× BM1370 | TPS546 (12 V input) | profile since v0.1.53; runs at a user's since 2026-11-21 (test builds), not on our bench; its OLED is mounted the other way round, which the profile knows |
+| Ustarminer Gamma 601a (ex StarMiner) | 1× BM1370 | TPS546 (12 V input) | profile since v0.1.53; runs at a user's since 2026-11-21 (test builds), not on our bench; offered by its board version or by the Gamma's parts with 12 V at the regulator, and a first start asks you to confirm the board; its OLED is mounted the other way round, which the profile knows; its fan chip is a CTF2301B, driven on its own full scale |
 | Bitaxe Naja Duo (1201) | 2× BM1373 | 2× TPS546 (two domains) | **runs** since 2026-11-12 (v0.1.44, on our bench; marked tested in the web UI since v0.1.51); the chips come up with ESP-Miner's BM1373 init (3 MBaud, the IO strength for the end of each voltage domain), the same init at 1 MBaud and NerdOS's behind it as fallbacks (`chipInit`), the chip's 6904 small cores (counted from the core grid since v0.1.51; both chips' counters read about 6900, as the Gaia's) and a 50 °C fan target; one silent chip restarts the chain as on the other boards since v0.1.51 (reported only before that; since v0.1.51 the chip is read from nonce bits 22..16, where the BM1373 puts it, not from bit 24); the self-test reads both regulator phases; AxeOS's display rotation taken over the right way up since v0.1.44; clock options up to 550 MHz and the core voltage capped at 1120 mV since v0.1.45 (WarpTune's Max ceiling; a higher stored voltage is set to 1120 mV at start); free values up to 600 MHz, the maker's documented overclock (600 MHz / 1120 mV; on our bench it ran 2.6 h, with the regulator at 84 °C without a rear fan) |
 | Bitaxe Gamma Hex (1300) | 6× BM1370 | 4× TPS546 (two domains) | profile only, not run yet; only the EMC2103's diode 2 is read as the chip temperature (ESP-Miner also acts on diode 1: to be settled before its first run) |
 | NerdAxe Gamma | 1× BM1370 | TPS546 | profile only, not run yet |
@@ -1050,8 +1116,10 @@ names them on its first start and leaves their chips off. The Ustarminer
 Gamma 601a (sold as StarMiner until December 2026), a Gamma fed with
 12 V, was refused the same way from v0.1.48 to v0.1.52 (the Gamma profile
 sets its regulator up for 5 V, which then shuts off) and has its own
-profile since v0.1.53. One already set up as a Gamma under an earlier
-version keeps that choice; set it to its own profile by hand. Boards whose firmware keeps
+profile since v0.1.53. One that an earlier version set up as a Gamma
+never mined (its regulator shuts off at 12 V); on the first start of
+v0.1.53 the Gamma is refused for its 12 V and the board choice offers
+the Ustarminer. Boards whose firmware keeps
 none of AxeOS's settings (an NMAxe with NMMiner, for one) are not recognised by the
 installer: check the list above before you flash.
 
