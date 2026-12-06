@@ -34,7 +34,16 @@ XEC 978,752).
     difficulty seen on the connection breaks Bitcoin's retarget limit,
     so it gets no block notification. 1837Wine asked for that to be an
     option, so the miner stays honest about what the pool sends.
-  - No PR exists. PR #1741 (report blocks only after the pool accepts
+  - [PR #2160](https://github.com/bitaxeorg/ESP-Miner/pull/2160)
+    "Bitcoin only" (opened 6 Dec, open) adds an opt-in setting. A job
+    counts as Bitcoin when its difficulty is at least 10 T (our floor
+    too) and the previous block hash meets a quarter of it, a check
+    that needs no history and catches a pool that fakes a Bitcoin
+    nbits. A share on any other job is withheld: it is not submitted
+    and gives no block notice. Testnet work is withheld too when the
+    setting is on. On Discord skot asked for "a VERY CLEAR warning" and
+    floated withholding; johnny9 asked for testnet detection.
+  - PR #1741 (report blocks only after the pool accepts
     them) was closed; it would not have helped, since Braiins accepts
     such shares. PR #2002 compares the hash against the target exactly
     but has no chain check. In #1540 mutatrum notes that Stratum carries
@@ -72,6 +81,10 @@ What we do differently (decided on 6 Dec):
 - **Use the difficulty, not only the height.** Height cannot tell BCH,
   BSV or eCash from Bitcoin. The difficulty can: BCH is at about 1/270 of
   Bitcoin's.
+- **No withholding.** Oliver decided on 6 Dec, after PR #2160, that
+  v0.1.54 only labels. The share still goes to the pool; a switch that
+  withholds shares on non-Bitcoin work is not built. The prevhash check
+  of #2160 is only worth having together with such a switch.
 - **Bitcoin only, no chain named.** The check runs only while the coin
   of the pool in use is BTC. It says "Bitcoin" or "not Bitcoin", never
   which other chain the work is for.
