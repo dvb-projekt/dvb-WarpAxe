@@ -232,6 +232,8 @@ pub fn system_info() -> serde_json::Value {
         "stratumLinesTooLong": st.lines_too_long,
         "coinbaseValueTotalSatoshis": st.coinbase_total_sat, "coinbaseValueUserSatoshis": st.coinbase_user_sat,
         "coinbaseOwnAddress": st.coinbase_own_address, "coinbaseBitcoin": st.coinbase_bitcoin, "coinTicker": cfg.coin_ticker, "fallbackCoinTicker": cfg.fallback_coin_ticker, "coinActive": cfg.pool_coin(st.using_fallback),
+        "coinLookup": cfg.coin_lookup, "fallbackCoinLookup": cfg.fallback_coin_lookup, "coinLookupUrl": cfg.coin_lookup_url, "fallbackCoinLookupUrl": cfg.fallback_coin_lookup_url,
+        "coinLookupState": st.coin_lookup, "coinLookupBy": st.coin_lookup_by,
         "coinSeen": st.coin_seen, "coinSeenLabel": st.coin_seen_label, "coinCheck": st.coin_check,
         "blockFound": m.blocks_found, "blocksFoundTotal": blocks.n, "otherChainBlocksTotal": blocks.o, "otherChainFound": m.other_chain_found, "lastBlock": (blocks.n > 0 || blocks.o > 0).then(|| serde_json::json!({"height": blocks.h, "time": blocks.t, "coin": blocks.coin, "otherChain": blocks.other, "hash": (!blocks.hash.is_empty()).then_some(&blocks.hash), "status": (!blocks.status.is_empty()).then_some(&blocks.status)})), "updateAvailable": crate::update::state().available, "updateCheck": cfg.update_check, "timezone": cfg.timezone, "btcPrice": cfg.btc_price, "showHashCounters": cfg.show_hash_counters, "priceCurrency": cfg.price_currency, "displayLanguage": cfg.display_language,
         // The display's choosable parts, as they take effect (the
@@ -888,6 +890,20 @@ fn pool_refuse(v: &mut serde_json::Value) -> Option<String> {
         };
         if let Some(o) = v.as_object_mut() {
             o.insert("fallbackCoinTicker".into(), serde_json::Value::String(t));
+        }
+    }
+    for k in ["coinLookupUrl", "fallbackCoinLookupUrl"] {
+        if let Some(c) = v.get(k) {
+            let Some(u) = c.as_str() else {
+                return Some(format!("{k}: a string"));
+            };
+            if let Err(e) = warpaxe_stratum::lookup::OwnUrl::parse(u) {
+                return Some(format!("{k}: {e}"));
+            }
+            let u = u.trim().to_string();
+            if let Some(o) = v.as_object_mut() {
+                o.insert(k.into(), serde_json::Value::String(u));
+            }
         }
     }
     for k in ["stratumV2ChannelType", "fallbackStratumV2ChannelType"] {

@@ -544,6 +544,7 @@ mod stratum {
         pub sv2: bool,
         pub coin_seen_label: &'static str,
         pub coin_check: &'static str,
+        pub coin_lookup: &'static str,
     }
     pub fn state() -> StratumState {
         StratumState {
@@ -572,6 +573,14 @@ mod stratum {
             // while BTC is set (docs/26).
             coin_seen_label: if crate::coin_mismatch() { "BCH/BSV/XEC" } else { "BTC" },
             coin_check: if crate::coin_mismatch() { "mismatch" } else { "match" },
+            // PREVIEW_LOOKUP=notfound|named|unclear|pending
+            coin_lookup: match std::env::var("PREVIEW_LOOKUP").as_deref() {
+                Ok("notfound") => "notfound",
+                Ok("named") => "named",
+                Ok("unclear") => "unclear",
+                Ok("pending") => "pending",
+                _ => "",
+            },
         }
     }
 }

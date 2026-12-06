@@ -149,6 +149,7 @@ static ES: &[(&str, &str)] = &[
     ("blocks", "bloques"),
     ("d", "d"),
     ("months", "meses"),
+    ("not", "no es"),
     ("not Bitcoin", "no es Bitcoin"),
     ("not connected", "no conectado"),
     (
@@ -314,6 +315,7 @@ static FR: &[(&str, &str)] = &[
     ("blocks", "blocs"),
     ("d", "j"),
     ("months", "mois"),
+    ("not", "pas"),
     ("not Bitcoin", "pas Bitcoin"),
     ("not connected", "non branché"),
     (
@@ -473,6 +475,7 @@ static IT: &[(&str, &str)] = &[
     ("blocks", "blocchi"),
     ("d", "g"),
     ("months", "mesi"),
+    ("not", "non"),
     ("not Bitcoin", "non Bitcoin"),
     ("not connected", "non collegata"),
     (
@@ -635,6 +638,7 @@ static PT: &[(&str, &str)] = &[
     ("blocks", "blocos"),
     ("d", "d"),
     ("months", "meses"),
+    ("not", "não é"),
     ("not Bitcoin", "não é Bitcoin"),
     ("not connected", "não conectada"),
     (

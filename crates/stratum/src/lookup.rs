@@ -397,11 +397,16 @@ impl Verdict {
         }
     }
 
-    /// The API's word.
-    pub const fn word(self) -> &'static str {
+    /// The API's word (`coinLookupState`) for this verdict on work of
+    /// class `seen` with the coin `set` (`own`: an own URL is set):
+    /// "named"; "notfound" when the coin set was among the chains asked
+    /// ("not BCH"); "elsewhere" when it was not (BTC set, cash work on
+    /// none of BCH, BSV, eCash); "unclear".
+    pub fn word(self, set: Coin, seen: Seen, own: bool) -> &'static str {
         match self {
             Verdict::On(_) => "named",
-            Verdict::NotFound => "notfound",
+            Verdict::NotFound if chains(set, seen, own).contains(&set) => "notfound",
+            Verdict::NotFound => "elsewhere",
             Verdict::Unclear => "unclear",
         }
     }
@@ -540,9 +545,12 @@ impl Planner {
     /// work's previous block `current` if not asked yet and no backoff
     /// holds.
     pub fn next(&mut self, current: Option<&[u8; 32]>, now: u64) -> Option<[u8; 32]> {
-        if let Some(p) = self.found.first().copied() {
+        while let Some(p) = self.found.first().copied() {
             self.found.remove(0);
-            return Some(p);
+            // Answered meanwhile (the lookup of the work it was on).
+            if self.verdict(&p).is_none() {
+                return Some(p);
+            }
         }
         if let Some(e) = self
             .entries
@@ -824,6 +832,19 @@ mod tests {
             Verdict::Unclear
         );
         assert_eq!(Verdict::of(&[]), Verdict::Unclear);
+        // "not BCH" only where BCH was asked.
+        let nf = Verdict::NotFound;
+        assert_eq!(nf.word(Coin::Bch, Seen::Cash, false), "notfound");
+        assert_eq!(nf.word(Coin::Btc, Seen::Cash, false), "elsewhere");
+        assert_eq!(nf.word(Coin::Dgb, Seen::Segwit, true), "notfound");
+        assert_eq!(
+            Verdict::On(Coin::Bsv).word(Coin::Bch, Seen::Cash, false),
+            "named"
+        );
+        assert_eq!(
+            Verdict::Unclear.word(Coin::Bch, Seen::Cash, false),
+            "unclear"
+        );
         // BCH set, cash work: offline a match; the lookup decides.
         let v = Some(Verdict::On(Coin::Bsv));
         assert_eq!(refine(Coin::Bch, Check::Match, v), Check::Mismatch);
@@ -912,6 +933,14 @@ mod tests {
         // … and not again once its verdict is known.
         p.found_on(&c, t + 5);
         assert_eq!(p.next(None, t + 5), None);
+        // A block found while its work's lookup runs: that lookup's
+        // answer serves it, no second one.
+        let e = [90u8; 32];
+        p.seen(&e, t + 10);
+        assert_eq!(p.next(Some(&e), t + 10), Some(e));
+        p.found_on(&e, t + 11);
+        p.done(&e, Verdict::On(Coin::Bch), t + 12);
+        assert_eq!(p.next(Some(&e), t + 13), None);
         p.reset();
         assert_eq!(p.verdict(&c), None);
     }

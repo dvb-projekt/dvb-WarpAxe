@@ -421,8 +421,15 @@ pub fn reg_scan() -> Option<RegScan> {
 pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev: &[u8; 32]) {
     let seen = stratum::job_seen(job_id, nbits);
     let ticker = stratum::active_coin();
-    let other = coin::other_chain(coin::Coin::of(&ticker), seen);
-    let key = coin::block_coin(&ticker, seen);
+    // The explorer lookup's verdict on the work's previous block, if
+    // there is one; else one is asked for and the block relabelled when
+    // it comes (`lookup_done`).
+    let verdict = crate::lookup::verdict(prev);
+    let (other, key) = warpaxe_stratum::lookup::block(&ticker, seen, verdict);
+    let label = match verdict {
+        Some(warpaxe_stratum::lookup::Verdict::On(c)) => c.ticker().unwrap_or("?"),
+        _ => seen.label(),
+    };
     let hex = block::hash_hex(hash);
     let first = config::record_block(
         height,
@@ -440,11 +447,27 @@ pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev:
         }
         if first {
             s.last_block = Some((height, diag::uptime_s()));
-            s.last_block_other = other.then_some(seen.label());
+            s.last_block_other = other.then_some(label);
         }
     });
     if !first {
         return;
+    }
+    if verdict.is_none() && crate::lookup::found_on(prev, height, seen) {
+        let mut p = RELABEL.lock().unwrap();
+        if p.len() >= 4 {
+            p.remove(0);
+        }
+        p.push(Relabel {
+            prev: *prev,
+            hash: *hash,
+            height,
+            ticker: ticker.clone(),
+            seen,
+            other,
+            key: key.clone(),
+            verdict: None,
+        });
     }
     if other {
         log::warn!(
@@ -467,6 +490,86 @@ pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev:
     *WATCHED_TIP.lock().unwrap() = None;
 }
 
+/// A found block waiting for the explorer lookup on its previous block:
+/// what it was recorded as, and the verdict once it comes.
+struct Relabel {
+    prev: [u8; 32],
+    hash: [u8; 32],
+    height: u64,
+    ticker: String,
+    seen: coin::Seen,
+    other: bool,
+    key: String,
+    verdict: Option<warpaxe_stratum::lookup::Verdict>,
+}
+
+static RELABEL: Mutex<Vec<Relabel>> = Mutex::new(Vec::new());
+
+/// The lookup thread's verdict on `prev` (its stack is in PSRAM, so the
+/// relabel itself, an NVS write, waits for a mining thread:
+/// `watch_block`).
+pub fn lookup_done(prev: &[u8; 32], v: warpaxe_stratum::lookup::Verdict) {
+    let mut g = RELABEL.lock().unwrap();
+    for r in g.iter_mut().filter(|r| r.prev == *prev) {
+        r.verdict = Some(v);
+    }
+}
+
+/// Found blocks whose lookup has answered: recorded anew where the
+/// verdict says otherwise than the job did (another chain, which one,
+/// or the coin's after all), with an event and a Discord message. From
+/// a mining thread.
+fn relabel_found() {
+    let done: Vec<Relabel> = {
+        let mut g = RELABEL.lock().unwrap();
+        let (done, wait): (Vec<_>, Vec<_>) = g.drain(..).partition(|r| r.verdict.is_some());
+        *g = wait;
+        done
+    };
+    for r in done {
+        let v = r.verdict;
+        let (other, key) = warpaxe_stratum::lookup::block(&r.ticker, r.seen, v);
+        if other == r.other && key == r.key {
+            continue;
+        }
+        let hex = block::hash_hex(&r.hash);
+        if !config::relabel_block(&hex, &key, other) {
+            continue;
+        }
+        let label: &'static str = match v {
+            Some(warpaxe_stratum::lookup::Verdict::On(c)) => c.ticker().unwrap_or("?"),
+            _ => r.seen.label(),
+        };
+        update_state(|s| {
+            if other != r.other {
+                if other {
+                    s.blocks_found = s.blocks_found.saturating_sub(1);
+                    s.other_chain_found = s.other_chain_found.saturating_add(1);
+                } else {
+                    s.other_chain_found = s.other_chain_found.saturating_sub(1);
+                    s.blocks_found = s.blocks_found.saturating_add(1);
+                }
+            }
+            s.last_block_other = other.then_some(label);
+        });
+        log::warn!(
+            "miner: block {} ({hex}) is {} by the explorer lookup (recorded as {})",
+            r.height,
+            if other {
+                format!("on another chain, {key}")
+            } else {
+                format!("a {key} block")
+            },
+            r.key
+        );
+        crate::events::record(
+            "block",
+            warpaxe_diag::events::detail::block_named(r.height, &key, other),
+        );
+        crate::alerts::block(r.height, hash_difficulty(&r.hash), key, other);
+    }
+}
+
 /// What the block watch looked at last: the newest work's parent and
 /// height.
 static WATCHED_TIP: Mutex<Option<([u8; 32], u64, coin::Seen)>> = Mutex::new(None);
@@ -484,6 +587,7 @@ static WATCHED_TIP: Mutex<Option<([u8; 32], u64, coin::Seen)>> = Mutex::new(None
 /// pool switch, a fallback on another chain, another chain's job on the
 /// same connection: `coin::block_coin` keys it apart) says nothing.
 pub fn watch_block() {
+    relabel_found();
     let Some(tip) = stratum::tip() else {
         return;
     };
@@ -507,7 +611,8 @@ pub fn watch_block() {
         return;
     }
     let ticker = stratum::active_coin();
-    if b.coin != coin::block_coin(&ticker, tip.2) {
+    let tip_key = warpaxe_stratum::lookup::block(&ticker, tip.2, crate::lookup::verdict(&tip.0)).1;
+    if b.coin != tip_key {
         return;
     }
     let Some(next) = block::judge(&hash, b.h, now, &tip.0, tip.1) else {

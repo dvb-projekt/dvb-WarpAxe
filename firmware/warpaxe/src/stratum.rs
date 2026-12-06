@@ -21,6 +21,7 @@ use warpaxe_stratum::message::{
 use warpaxe_stratum::outage::{self, Change, PoolWatch};
 use warpaxe_stratum::{
     coin::{self, Seen},
+    lookup::Verdict,
     coinbase, line, parse_line, payout, payout_check, Incoming, Job, Prepared, Session,
 };
 
@@ -167,6 +168,14 @@ pub struct StratumState {
     /// The coin set against it: `match`, `mismatch`, `unknown`,
     /// `unchecked` (docs/26).
     pub coin_check: &'static str,
+    /// The explorer lookup on the current work's previous block
+    /// (`coinLookupState`): "" (not looked up: off, Bitcoin work, or no
+    /// service for its family), "pending", "named", "notfound" (not on
+    /// the coin set's chain), "elsewhere" (on none of the chains asked,
+    /// the coin set not among them), "unclear" (docs/26).
+    pub coin_lookup: &'static str,
+    /// Who answered it (a service name, "own URL"); empty before.
+    pub coin_lookup_by: &'static str,
 }
 
 static STATE: Mutex<Option<StratumState>> = Mutex::new(None);
@@ -421,17 +430,64 @@ pub fn active_coin() -> String {
     config::with(|c| c.pool_coin(fallback).to_string())
 }
 
+/// What the explorer lookup runs under for the pool in use.
+pub fn lookup_settings() -> crate::lookup::Settings {
+    let fallback = using_fallback();
+    config::with(|c| {
+        let (on, url) = c.pool_lookup(fallback);
+        crate::lookup::Settings {
+            coin: c.pool_coin(fallback).to_string(),
+            on,
+            url: url.to_string(),
+        }
+    })
+}
+
+/// The chain as the Pool card and the displays name it: the one the
+/// lookup found, else the job's family.
+fn seen_label(seen: Seen, v: Option<Verdict>) -> &'static str {
+    match v {
+        Some(Verdict::On(c)) => c.ticker().unwrap_or("?"),
+        _ => seen.label(),
+    }
+}
+
+/// The lookup's state for `prev` changed (`word`, and the verdict with
+/// who gave it once done): shown if `prev` is still the newest work's
+/// previous block, with the check and the chain the verdict gives.
+pub fn lookup_shown(prev: &[u8; 32], word: &'static str, done: Option<(Verdict, &'static str)>) {
+    let Some((tip_prev, _, seen)) = tip() else {
+        return;
+    };
+    if tip_prev != *prev {
+        return;
+    }
+    let set = coin::Coin::of(&active_coin());
+    update(|st| {
+        st.coin_lookup = word;
+        if let Some((v, by)) = done {
+            st.coin_lookup_by = by;
+            st.coin_check = crate::lookup::check(set, seen, Some(v)).word();
+            st.coin_seen_label = seen_label(seen, Some(v));
+        }
+    });
+}
+
 /// One job's class (its network difficulty and its coinbase's marks),
 /// checked against the coin of the pool in use; a mismatch starting or
 /// ending is an event (rate-limited, `coin::MISMATCH_EVENT_S`). From the stratum
 /// threads: the event goes to the queue the main loop writes from.
-fn coin_job(net_diff: f64, marks: coin::Marks) -> Seen {
+fn coin_job(net_diff: f64, marks: coin::Marks, prev: &[u8; 32], height: u64) -> Seen {
     let ticker = active_coin();
     let expected = coin::Coin::of(&ticker);
-    let (seen, check, tell, was) = {
+    let seen = COIN.lock().unwrap().classify.job(net_diff, marks);
+    // The explorer lookup's verdict on this work's previous block, once
+    // there is one, decides what the family alone cannot (docs/26).
+    let (lookup, verdict) = crate::lookup::job(prev, height, seen);
+    let check = crate::lookup::check(expected, seen, verdict);
+    let label = seen_label(seen, verdict);
+    let (tell, was) = {
         let mut g = COIN.lock().unwrap();
-        let seen = g.classify.job(net_diff, marks);
-        let check = coin::check(expected, seen);
         let tell = g.watch.job(check, diag::uptime_s());
         // The end names the coin the start was against (the pool in use
         // may have changed since).
@@ -443,18 +499,17 @@ fn coin_job(net_diff: f64, marks: coin::Marks) -> Seen {
             coin::Tell::End => std::mem::take(&mut g.told),
             coin::Tell::Nothing => String::new(),
         };
-        (seen, check, tell, was)
+        (tell, was)
     };
     match tell {
         coin::Tell::Start => {
             log::warn!(
-                "stratum: the pool sends work that is not {ticker} (difficulty {}, it looks like {})",
+                "stratum: the pool sends work that is not {ticker} (difficulty {}, it looks like {label})",
                 fmt_difficulty(net_diff),
-                seen.label()
             );
             crate::events::record(
                 "pool",
-                warpaxe_diag::events::detail::coin_mismatch(&ticker, seen.label()),
+                warpaxe_diag::events::detail::coin_mismatch(&ticker, label),
             );
         }
         coin::Tell::End => {
@@ -472,8 +527,12 @@ fn coin_job(net_diff: f64, marks: coin::Marks) -> Seen {
     }
     update(|st| {
         st.coin_seen = seen.word();
-        st.coin_seen_label = seen.label();
+        st.coin_seen_label = label;
         st.coin_check = check.word();
+        if verdict.is_none() {
+            st.coin_lookup_by = "";
+        }
+        st.coin_lookup = lookup;
     });
     seen
 }
@@ -1806,7 +1865,12 @@ fn session(
                     );
                 }
                 let prev = *prepared.prev_hash();
-                let seen = coin_job(net_diff, pay.as_ref().map(|p| p.marks).unwrap_or_default());
+                let seen = coin_job(
+                    net_diff,
+                    pay.as_ref().map(|p| p.marks).unwrap_or_default(),
+                    &prev,
+                    height,
+                );
                 publish(Feed::V1(s.clone(), prepared), clean, seen);
                 if !clean
                     && first_job
@@ -1884,6 +1948,8 @@ impl Drop for SenderGuard {
             st.coin_seen = "";
             st.coin_seen_label = "";
             st.coin_check = "";
+            st.coin_lookup = "";
+            st.coin_lookup_by = "";
         });
     }
 }
@@ -2313,7 +2379,12 @@ fn on_v2_event(ev: Event, user: &str, started: &Instant) -> anyhow::Result<()> {
                 log::info!("stratum: sv2 job {job_id} ntime {} clean {clean}", t.ntime);
             }
             let prev = t.prev_hash;
-            let seen = coin_job(net_diff, pay.as_ref().map(|p| p.marks).unwrap_or_default());
+            let seen = coin_job(
+                net_diff,
+                pay.as_ref().map(|p| p.marks).unwrap_or_default(),
+                &prev,
+                height,
+            );
             publish(Feed::V2(t), clean, seen);
             let verdict = pay_job(pay.as_ref(), &prev);
             update(|st| {
