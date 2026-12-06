@@ -511,7 +511,7 @@
   "coinLookupUrl": "Explorador ou nó próprio (opcional)",
   "fallbackCoinLookupUrl": "Explorador ou nó próprio (opcional)",
   "coin_lu_s": "Desativado por padrão. Para trabalho que não é Bitcoin, o minerador pergunta uma vez por bloco novo a um explorador público de BCH, BSV ou eCash (ou ao seu, abaixo) se o bloco anterior desse trabalho está nessa cadeia, e mostra a cadeia que o pool envia. O explorador fica sabendo seu endereço IP, a cadeia e quando você minera. Nunca é consultado para trabalho Bitcoin; as shares nunca são retidas nem alteradas.",
-  "coin_lu_url_s": "Substitui os exploradores públicos: electrums://host:porta (Fulcrum, ElectrumX) ou um endereço https:// com {hash}. Só é consultada a moeda deste pool.",
+  "coin_lu_url_s": "Substitui os exploradores públicos: electrums://host:porta (Fulcrum, ElectrumX) ou um endereço https:// com {hash} (electrum:// ou http:// para um nó na sua rede). É consultado só para a moeda deste pool.",
   "coin_lu_not": "não é {set}",
   "coin_lu_pending": "consultando o explorador…",
   "coin_lu_unclear": "explorador: não verificável",

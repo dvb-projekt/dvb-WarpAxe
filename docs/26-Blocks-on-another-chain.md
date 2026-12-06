@@ -397,9 +397,10 @@ What was built (`warpaxe_stratum::lookup` for the rules, host-tested;
   - Never for Bitcoin work (class `btc`): Bitcoin is told offline.
   - For a `cash` job, or one that is only "not Bitcoin": BCH, BSV and
     eCash, the coin set first. For an `ecash` job: eCash only.
-  - For a `segwit` job (DGB, Qbit, FIX, a test network) and for DGB, FIX
-    or "Other": nothing, as no public service is known; only with an own
-    URL.
+  - For a `segwit` job (DGB, Qbit, FIX, a test network): nothing, as no
+    public service is known; only with an own URL. With DGB, FIX or
+    "Other" set, cash work is still looked up on BCH, BSV and eCash (no
+    service is known for those coins themselves).
   - With an own URL only the coin set is asked (the URL is that coin's
     node), and nothing when the coin set is BTC.
   - The first chain that has the block names it; the rest are not
@@ -429,8 +430,9 @@ What was built (`warpaxe_stratum::lookup` for the rules, host-tested;
   - Found: the chain is named for sure ("BCH", "BSV").
   - Every chain asked says it does not know the block (after the
     retry): "not found". With the coin set among the chains asked, the
-    work is not the coin's ("not BCH"); with BTC set, cash work that is
-    on none of BCH, BSV and eCash is "on none of BCH, BSV, eCash".
+    work is not the coin's ("not BCH"); with a coin set that was not
+    asked (BTC, DGB, FIX, Other), work on none of BCH, BSV and eCash is
+    "on none of BCH, BSV, eCash".
   - An unreachable service, an error, a timeout, any other status or a
     body that does not match is "not checkable" for that service, and
     the next one is asked. "Not checkable" overall is grey, never a
