@@ -308,8 +308,8 @@ shown as such.
 
 ## Cost
 
-- **Image**: +20.8 KB for the offline check, +34.0 KB for the explorer
-  lookup (below).
+- **Image**: +20.8 KB for the offline check, +36.2 KB for the explorer
+  lookup with its audit fixes (below).
 - **RAM**: one `Seen` (1 byte) per notify and per job id kept (64), the
   classifier (8 bytes), the mismatch watch (about 24 bytes) and three
   `&'static str` in the stratum state.
@@ -349,7 +349,8 @@ the image size):
 |---|---|---|---|
 | 4dfd279 (offline check) | 3,014,536 B | 3,014,656 B | 65,536 B |
 | 617e3d8 (with the lookup) | 3,048,548 B | 3,048,672 B | 31,520 B |
-| difference | +34,012 B | | |
+| with the audit fixes | 3,050,780 B | 3,050,896 B | 29,296 B |
+| difference to 4dfd279 | +36,244 B | | |
 
 | Part | Increase |
 |---|---|
@@ -361,7 +362,9 @@ the image size):
 It is far more than the 5–10 KB estimated in the design: the Electrum
 client could not reuse the pool's `Link` (its trust slot), the HTTP path
 pulls in its own copy of the client generics, and the thread body is
-inlined whole. Room left below the limit: 31.5 KB. If that gets short,
+inlined whole. The audit fixes (proof per service, deadlines, heap
+guard, the correction message) added 2.2 KB. Room left below the limit:
+29.3 KB. If that gets short,
 the first things to try are `#[inline(never)]` on the thread body's
 parts and one JSON reader for both answer kinds; neither was tried.
 
@@ -402,19 +405,24 @@ What was built (`warpaxe_stratum::lookup` for the rules, host-tested;
     "Other" set, cash work is still looked up on BCH, BSV and eCash (no
     service is known for those coins themselves).
   - With an own URL only the coin set is asked (the URL is that coin's
-    node), and nothing when the coin set is BTC.
+    node), and nothing when the coin set is BTC or "Other" (a hand-typed
+    ticker is never checked).
   - The first chain that has the block names it; the rest are not
     asked.
 - **When** (`lookup::Planner`):
   - Once per new previous-block hash of work that is looked up, while
     the switch is on; the verdicts of the last 8 are kept, so a pool
     switching back and forth is not asked about again.
-  - For a block found on such work whose previous block has no verdict
-    yet, even in a backoff.
+  - For a block found on such work whose previous block has no clear
+    verdict yet (none, or "not checkable"), even in a backoff.
   - From one background thread (`lookup`, 10 KB stack in PSRAM), one
     lookup at a time, never on the stratum or mining threads. None
-    while an update checks, downloads or writes, or while the self-test
-    runs; the lookup waits until it is over.
+    while an update checks, downloads or writes, while the self-test
+    runs, or while less than 60 KB of internal heap is free or its
+    largest piece is under 20 KB (the pool's own TLS must not run
+    short); the lookup waits until it is over. An update that starts
+    during a lookup is not waited for.
+  - One service gets 10 s to connect, 10 s per read and 20 s in all.
   - A miss on a block first seen less than 60 s before is asked once
     more after 30 s, because explorers lag a little behind the network.
     Until then the miss is not a verdict: the Pool card keeps "asking
@@ -437,11 +445,20 @@ What was built (`warpaxe_stratum::lookup` for the rules, host-tested;
     body that does not match is "not checkable" for that service, and
     the next one is asked. "Not checkable" overall is grey, never a
     warning, and changes nothing.
+  - **A service must prove itself** (`lookup::Proven`): its "not found"
+    counts only once it has answered "found" at least once since the
+    settings last changed; before that it is "not checkable". A
+    mistyped own URL, a node of another coin or an API path that moved
+    answers "not found" to everything, and must not turn the coin's own
+    blocks into another chain's. Most work is on the coin set, so a
+    working service proves itself with its first lookups.
   - An HTTP answer is found when the status is 2xx and the body holds
-    the hash, an 80-byte header (160 hex characters) whose double
-    SHA-256 is the hash, or Chronik's protobuf (`0a 50` and that
-    header). 404 is "not found", and 400 too for WhatsOnChain. Bodies
-    are read up to 4 KB.
+    an 80-byte header (160 hex characters) whose double SHA-256 is the
+    hash, Chronik's protobuf (`0a 50` and that header), or the hash as
+    a quoted JSON string (`"…"`, any case). An HTML page counts only
+    with the header, as a page may echo the hash it was asked about.
+    404 is "not found", and 400 too for WhatsOnChain. Bodies are read up
+    to 4 KB.
   - An Electrum answer is found when `blockchain.header.get` returns a
     header whose double SHA-256 is the hash, and "not found" on its
     "not found" error. A server without that method is asked
@@ -457,14 +474,17 @@ What was built (`warpaxe_stratum::lookup` for the rules, host-tested;
     one the lookup finds on the coin set is a coin block after all.
     "Not found" keeps it on another chain under the family label;
     "not checkable" keeps the offline verdict.
-  - A block found before its lookup has ended is recorded with the
-    offline verdict first. When the answer comes and says otherwise, a
-    mining thread moves it (counters `n` / `o`, the last block, its
-    status) and writes the event `block_lookup_other` ("block {h}: the
-    explorer lookup puts it on another chain ({chain}), counted
-    separately") or `block_lookup_coin` ("… finds it on {chain},
-    counted with your blocks"), with a Discord message. Up to 4 such
-    blocks wait at once.
+  - A block found before its lookup has a clear answer is recorded with
+    the offline verdict first. When the answer comes and says
+    otherwise, a mining thread moves it (counters `n` / `o`, the last
+    block, its status) and writes the event `block_lookup_other`
+    ("block {h}: the explorer lookup puts it on another chain
+    ({chain}), counted separately") or `block_lookup_coin` ("… finds it
+    on {chain}, counted with your blocks"), with a Discord message that
+    starts "correction:" (not a second "BLOCK FOUND").
+    - Only the last block stored can be moved; an earlier one keeps its
+      label (a log line says so). Up to 4 blocks wait, each for at most
+      an hour; "not checkable" ends the wait with the offline label.
   - It never holds back, changes or drops a share.
 - **API** (`/api/system/info`): the four settings (also written with
   `PATCH /api/system`; an own URL that is none of the forms below is
@@ -540,18 +560,27 @@ nothing.
 
 **Own URL (override).** One field, two forms:
 
-1. `electrums://host:port` (or `electrum://` without TLS, LAN only): a
-   Fulcrum, ElectrumX or ABC node. `server.version` with `["1.4","1.6"]`,
+1. `electrums://host:port` (or `electrum://` without TLS, meant for a
+   node on the LAN; a public host is not refused, but the request then
+   travels unencrypted): a Fulcrum, ElectrumX or ABC node. `server.version` with `["1.4","1.6"]`,
    then `blockchain.header.get(hash)`. A server that does not know the
    method is asked `blockchain.block.header(height)` with the height
    from the coinbase (BIP34), and the hash compared. The port defaults
    to 50002 (TLS) or 50001; an IPv6 address goes in brackets.
+   - With TLS the certificate is checked against the pinned bundle, so
+     a home Fulcrum on its default self-signed certificate is always
+     "not checkable"; use `electrum://` on the LAN or a certificate
+     from a public authority.
+   - The TLS path resolves names to IPv4 only (esp-tls), so a host
+     with only an AAAA record is not reached; the plain path uses the
+     firmware's dialer with IPv6.
 2. An `https://` template with `{hash}` (`http://` for a node on the
    LAN). Read as above; 400 is "not checkable" here, as only
    WhatsOnChain uses it for "not found".
 
 A set URL replaces the built-in services, and nothing else is asked.
-It is checked against the coin set for that pool only.
+It is checked against the coin set for that pool only. The diagnostics
+file shows it without its query (which may hold a key).
 
 - **Cost**:
   - One TLS session per lookup with the pinned CA bundle: HTTPS through
@@ -583,7 +612,7 @@ It is checked against the coin set for that pool only.
 - **Translations**: the strings in ES, FR, IT, PT, JA and ZH (web UI) and
   ES, FR, IT, PT (display) were written without a native-speaker
   review, which `tools/i18n-apply.py` asks for.
-- **Image room**: 31.5 KB left below 0x2F0000 after the lookup (see
+- **Image room**: 29.3 KB left below 0x2F0000 after the lookup (see
   "Image size").
 - **Read of the scope** (to confirm): "never for BTC" was built as
   "never for Bitcoin work". With the coin set to BTC and the switch on,
@@ -594,8 +623,10 @@ It is checked against the coin set for that pool only.
 - **Pool profiles** (`/api/v1/pools`) carry the coin but not the lookup
   settings: picking a profile keeps the switch and URL as they are. A
   profile of another coin with an own URL of the old coin's node set
-  would then ask that node and show "not <new coin>"; the URL has to be
-  changed by hand. Storing both in the profile is a possible follow-up.
+  would then ask that node; as that node never finds the new coin's
+  blocks, it never proves itself and the lookup stays "not checkable"
+  until the URL is changed by hand. Storing both in the profile is a
+  possible follow-up.
 - **Device test** by WarpAxe #2:
   - the display demo `otherblock` on an LCD and an OLED board;
   - the dashboard against a pool that sends another chain's work (for

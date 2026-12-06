@@ -2234,6 +2234,15 @@ fn diagnostics(
         o.remove("stratumPassword");
         o.remove("fallbackStratumPassword");
         o.remove("discordWebhook");
+        // An own explorer URL may carry a key in its query.
+        for k in ["coinLookupUrl", "fallbackCoinLookupUrl"] {
+            if let Some(serde_json::Value::String(u)) = o.get_mut(k) {
+                if let Some(i) = u.find('?') {
+                    u.truncate(i);
+                    u.push_str("?…");
+                }
+            }
+        }
     }
     section(&mut r, "config", c)?;
     section(&mut r, "savedPools", json!(config::pools().iter().map(|p| json!({"name": p.name, "host": p.url, "port": p.port, "user": p.user, "protocol": p.protocol})).collect::<Vec<_>>()))?;

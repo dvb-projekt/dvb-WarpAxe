@@ -13,18 +13,28 @@
 
 use std::io::{Read, Write};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::http::client::Configuration;
 use esp_idf_svc::sys;
 use esp_idf_svc::tls::{Config as TlsConfig, EspTls};
 use warpaxe_stratum::coin::{self, Coin, Seen};
-use warpaxe_stratum::lookup::{self as plan, Answer, Endpoint, OwnUrl, Planner, Rpc, Verdict};
+use warpaxe_stratum::lookup::{
+    self as plan, Answer, Endpoint, OwnUrl, Planner, Proven, Rpc, Verdict,
+};
 
 use crate::{diag, stratum};
 
-/// One connect and one answer get this long.
+/// One connect and one read get this long.
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// One service gets this long in all: a server dribbling a byte every
+/// few seconds must not hold the thread.
+const DEADLINE: Duration = Duration::from_secs(20);
+/// A lookup is asked only with this much internal heap free and this
+/// large a piece of it: the TLS handshake takes about 40–45 KB, and the
+/// pool's own connection must not run short of it.
+const HEAP_FREE_MIN: u32 = 60 * 1024;
+const HEAP_PIECE_MIN: u32 = 20 * 1024;
 /// An answer is read up to this many bytes (a header answer is 82 B to
 /// about 700 B; anything longer is cut and judged on what came).
 const BODY_MAX: usize = 4096;
@@ -60,6 +70,8 @@ struct Shared {
     targets: Vec<Target>,
     /// BCH's Fulcrum servers are taken in turn.
     turn: usize,
+    /// The services that have answered "found" under these settings.
+    proven: Proven,
 }
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
@@ -72,6 +84,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     current: None,
     targets: Vec::new(),
     turn: 0,
+    proven: Proven::new(),
 });
 
 /// Whether a job of class `seen` would be looked up under `s`.
@@ -111,11 +124,12 @@ pub fn job(prev: &[u8; 32], height: u64, seen: Seen) -> (&'static str, Option<Ve
         }
         g.targets.push(t);
     }
-    g.planner.seen(prev, diag::uptime_s());
+    let now = diag::uptime_s();
+    g.planner.seen(prev, now);
     let v = g.planner.verdict(prev);
     let word = match v {
         Some(v) => word(&g.settings, seen, v),
-        None if g.planner.backoff_s() > 0 => "unclear",
+        None if g.planner.quiet(now) => "unclear",
         None => "pending",
     };
     (word, v)
@@ -126,13 +140,27 @@ pub fn verdict(prev: &[u8; 32]) -> Option<Verdict> {
     SHARED.lock().unwrap().planner.verdict(prev)
 }
 
+/// The verdict on `prev` if it is clear (a chain named or "not found").
+pub fn settled(prev: &[u8; 32]) -> Option<Verdict> {
+    let g = SHARED.lock().unwrap();
+    if g.planner.settled(prev) {
+        g.planner.verdict(prev)
+    } else {
+        None
+    }
+}
+
 /// A block was found on work whose previous block is `prev`: looked up
-/// (even in a backoff) if the switch is on and its verdict not known.
-/// `true` when a lookup is coming (the miner relabels when it ends).
+/// (even in a backoff) if the switch is on and its verdict is not clear.
+/// `true` when the switch covers this work: the miner then waits for the
+/// verdict (`settled`, `lookup_done`) and relabels the block.
 pub fn found_on(prev: &[u8; 32], height: u64, seen: Seen) -> bool {
     let mut g = SHARED.lock().unwrap();
-    if !wanted(&g.settings, seen) || g.planner.verdict(prev).is_some() {
+    if !wanted(&g.settings, seen) {
         return false;
+    }
+    if g.planner.settled(prev) {
+        return true;
     }
     if !g.targets.iter().any(|x| x.prev == *prev) {
         if g.targets.len() >= 8 {
@@ -158,6 +186,7 @@ pub fn start() {
             if g.settings != settings {
                 g.planner.reset();
                 g.targets.clear();
+                g.proven = Proven::new();
                 g.settings = settings.clone();
             }
             if !settings.on {
@@ -173,9 +202,14 @@ pub fn start() {
             // checkable" rather than "asking".
             continue;
         };
-        if crate::update::writing() || update_busy() || crate::selftest::running() {
-            // Asked once the update or the test is over (the planner
-            // gives it again: nothing was marked done).
+        let heap_short = diag::free_heap_internal() < HEAP_FREE_MIN
+            || diag::largest_free_internal() < HEAP_PIECE_MIN;
+        if crate::update::writing() || update_busy() || crate::selftest::running() || heap_short {
+            // Asked once the update, the test or the shortage is over
+            // (the planner gives it again: nothing was marked done).
+            if heap_short {
+                log::info!("lookup: waiting, {}", diag::heap_line());
+            }
             SHARED.lock().unwrap().planner.found_on(&prev, now);
             std::thread::sleep(Duration::from_secs(10));
             continue;
@@ -191,31 +225,32 @@ pub fn start() {
             continue;
         };
         stratum::lookup_shown(&t.prev, "pending", None);
-        let turn = {
+        let (turn, mut proven) = {
             let mut g = SHARED.lock().unwrap();
             g.turn = g.turn.wrapping_add(1);
-            g.turn
+            (g.turn, g.proven.clone())
         };
-        let (v, by) = ask(&settings, &t, turn);
+        let (v, by) = ask(&settings, &t, turn, &mut proven);
         let now = diag::uptime_s();
+        // The settings changed while asking: the answer is for the old
+        // ones (the next round resets the planner).
+        if stratum::lookup_settings() != settings {
+            continue;
+        }
         // What the planner keeps: a young miss is no verdict until its
         // retry, a retry without a clear answer keeps the miss.
-        let kept = {
+        let (kept, backoff) = {
             let mut g = SHARED.lock().unwrap();
-            // The settings changed while asking: the answer is for the
-            // old ones.
             if g.settings != settings {
                 continue;
             }
+            g.proven = proven;
             g.planner.done(&t.prev, v, now);
-            if g.planner.backoff_s() > 0 {
-                log::info!(
-                    "lookup: no clear answer, the next lookup waits {} s",
-                    g.planner.backoff_s()
-                );
-            }
-            g.planner.verdict(&t.prev)
+            (g.planner.verdict(&t.prev), g.planner.backoff_s())
         };
+        if backoff > 0 {
+            log::info!("lookup: no clear answer, the next lookup waits {backoff} s");
+        }
         log::info!(
             "lookup: {} {} ({by})",
             warpaxe_stratum::block::hash_hex(&t.prev),
@@ -246,7 +281,9 @@ fn update_busy() -> bool {
 /// One lookup: the chains for the job's class, each with its services
 /// (or the own URL), until one has the block. The verdict and who gave
 /// it (a service name, "own URL", or "" when nobody answered clearly).
-fn ask(s: &Settings, t: &Target, turn: usize) -> (Verdict, &'static str) {
+/// A service's "missing" counts only once it has found a block
+/// (`Proven`).
+fn ask(s: &Settings, t: &Target, turn: usize, proven: &mut Proven) -> (Verdict, &'static str) {
     let set = Coin::of(&s.coin);
     let own = OwnUrl::parse(&s.url).ok().flatten();
     let mut answers: Vec<(Coin, Answer)> = Vec::new();
@@ -254,13 +291,13 @@ fn ask(s: &Settings, t: &Target, turn: usize) -> (Verdict, &'static str) {
     for chain in plan::chains(set, t.seen, own.is_some()) {
         let mut answer = Answer::Unclear;
         if let Some(o) = &own {
-            answer = one(o.endpoint(), t);
+            answer = proven.judge("own URL", one(o.endpoint(), t));
             if answer != Answer::Unclear {
                 by = "own URL";
             }
         } else {
             for svc in plan::services(chain, turn) {
-                answer = one(svc.endpoint, t);
+                answer = proven.judge(svc.name, one(svc.endpoint, t));
                 if answer != Answer::Unclear {
                     by = svc.name;
                     break;
@@ -317,7 +354,11 @@ fn http(template: &str, prev: &[u8; 32], missing_400: bool) -> anyhow::Result<An
     let status = c.status();
     let mut body = Vec::new();
     let mut buf = [0u8; 256];
+    let end = Instant::now() + DEADLINE;
     while body.len() < BODY_MAX {
+        if Instant::now() > end {
+            anyhow::bail!("no complete answer within {} s", DEADLINE.as_secs());
+        }
         let n = c.read(&mut buf).inspect_err(|_| via.body_failed())?;
         if n == 0 {
             break;
@@ -361,10 +402,14 @@ impl Lines for std::net::TcpStream {
     }
 }
 
-/// The next line from `c` (without the newline), at most [`BODY_MAX`].
-fn line(c: &mut dyn Lines, pending: &mut Vec<u8>) -> anyhow::Result<String> {
+/// The next line from `c` (without the newline), at most [`BODY_MAX`],
+/// before `end`.
+fn line(c: &mut dyn Lines, pending: &mut Vec<u8>, end: Instant) -> anyhow::Result<String> {
     let mut buf = [0u8; 256];
     loop {
+        if Instant::now() > end {
+            anyhow::bail!("no complete answer within {} s", DEADLINE.as_secs());
+        }
         if let Some(i) = pending.iter().position(|b| *b == b'\n') {
             let l: Vec<u8> = pending.drain(..=i).collect();
             return Ok(String::from_utf8_lossy(&l).into_owned());
@@ -381,6 +426,7 @@ fn line(c: &mut dyn Lines, pending: &mut Vec<u8>) -> anyhow::Result<String> {
 }
 
 fn electrum(host: &str, port: u16, tls: bool, t: &Target) -> anyhow::Result<Answer> {
+    let end = Instant::now() + DEADLINE;
     let mut conn: Box<dyn Lines> = if tls {
         let mut s = EspTls::new()?;
         let mut cfg = TlsConfig::new();
@@ -395,14 +441,17 @@ fn electrum(host: &str, port: u16, tls: bool, t: &Target) -> anyhow::Result<Answ
             tv_sec: TIMEOUT.as_secs() as _,
             tv_usec: 0,
         };
-        unsafe {
+        let rc = unsafe {
             sys::lwip_setsockopt(
                 fd,
                 sys::SOL_SOCKET as i32,
                 sys::SO_RCVTIMEO as i32,
                 &tv as *const sys::timeval as *const core::ffi::c_void,
                 core::mem::size_of::<sys::timeval>() as u32,
-            );
+            )
+        };
+        if rc != 0 {
+            anyhow::bail!("no read timeout on the socket");
         }
         Box::new(Tls(s))
     } else {
@@ -413,15 +462,15 @@ fn electrum(host: &str, port: u16, tls: bool, t: &Target) -> anyhow::Result<Answ
     let c = conn.as_mut();
     let mut pending = Vec::new();
     c.send(&plan::electrum_hello())?;
-    line(c, &mut pending)?;
+    line(c, &mut pending, end)?;
     c.send(&plan::electrum_by_hash(&t.prev))?;
-    match plan::electrum_answer(&line(c, &mut pending)?, &t.prev, false) {
+    match plan::electrum_answer(&line(c, &mut pending, end)?, &t.prev, false) {
         Rpc::Answer(a) => Ok(a),
         // An older server: the block at the previous block's height.
         Rpc::NoMethod if t.height > 1 => {
             c.send(&plan::electrum_by_height(t.height - 1))?;
             Ok(
-                match plan::electrum_answer(&line(c, &mut pending)?, &t.prev, true) {
+                match plan::electrum_answer(&line(c, &mut pending, end)?, &t.prev, true) {
                     Rpc::Answer(a) => a,
                     Rpc::NoMethod => Answer::Unclear,
                 },

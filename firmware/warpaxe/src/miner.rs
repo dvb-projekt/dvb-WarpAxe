@@ -421,10 +421,11 @@ pub fn reg_scan() -> Option<RegScan> {
 pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev: &[u8; 32]) {
     let seen = stratum::job_seen(job_id, nbits);
     let ticker = stratum::active_coin();
-    // The explorer lookup's verdict on the work's previous block, if
-    // there is one; else one is asked for and the block relabelled when
-    // it comes (`lookup_done`).
-    let verdict = crate::lookup::verdict(prev);
+    // The explorer lookup's verdict on the work's previous block, if it
+    // is clear; else one is asked for and the block relabelled when it
+    // comes (`lookup_done`, or found by `relabel_found` if it came while
+    // the block was being recorded).
+    let verdict = crate::lookup::settled(prev);
     let (other, key) = warpaxe_stratum::lookup::block(&ticker, seen, verdict);
     let label = match verdict {
         Some(warpaxe_stratum::lookup::Verdict::On(c)) => c.ticker().unwrap_or("?"),
@@ -455,6 +456,7 @@ pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev:
     }
     if verdict.is_none() && crate::lookup::found_on(prev, height, seen) {
         let mut p = RELABEL.lock().unwrap();
+        p.retain(|r| diag::uptime_s() < r.at + RELABEL_WAIT_S);
         if p.len() >= 4 {
             p.remove(0);
         }
@@ -467,6 +469,7 @@ pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev:
             other,
             key: key.clone(),
             verdict: None,
+            at: diag::uptime_s(),
         });
     }
     if other {
@@ -501,9 +504,14 @@ struct Relabel {
     other: bool,
     key: String,
     verdict: Option<warpaxe_stratum::lookup::Verdict>,
+    /// Uptime when it was queued.
+    at: u64,
 }
 
 static RELABEL: Mutex<Vec<Relabel>> = Mutex::new(Vec::new());
+/// A found block waits this long for its verdict (the switch may have
+/// gone off, or the lookups may be held by a backoff of up to 30 min).
+const RELABEL_WAIT_S: u64 = 3600;
 
 /// The lookup thread's verdict on `prev` (its stack is in PSRAM, so the
 /// relabel itself, an NVS write, waits for a mining thread:
@@ -522,6 +530,15 @@ pub fn lookup_done(prev: &[u8; 32], v: warpaxe_stratum::lookup::Verdict) {
 fn relabel_found() {
     let done: Vec<Relabel> = {
         let mut g = RELABEL.lock().unwrap();
+        if g.is_empty() {
+            return;
+        }
+        // A verdict that came before the block was queued.
+        for r in g.iter_mut().filter(|r| r.verdict.is_none()) {
+            r.verdict = crate::lookup::settled(&r.prev);
+        }
+        let now = diag::uptime_s();
+        g.retain(|r| r.verdict.is_some() || now < r.at + RELABEL_WAIT_S);
         let (done, wait): (Vec<_>, Vec<_>) = g.drain(..).partition(|r| r.verdict.is_some());
         *g = wait;
         done
@@ -534,6 +551,12 @@ fn relabel_found() {
         }
         let hex = block::hash_hex(&r.hash);
         if !config::relabel_block(&hex, &key, other) {
+            // Only the last block stored can be moved.
+            log::info!(
+                "miner: block {} is {key} by the explorer lookup, but no longer the last block stored: kept as {}",
+                r.height,
+                r.key
+            );
             continue;
         }
         let label: &'static str = match v {
@@ -566,7 +589,7 @@ fn relabel_found() {
             "block",
             warpaxe_diag::events::detail::block_named(r.height, &key, other),
         );
-        crate::alerts::block(r.height, hash_difficulty(&r.hash), key, other);
+        crate::alerts::relabel(r.height, key, other);
     }
 }
 

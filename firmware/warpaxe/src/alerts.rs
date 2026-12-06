@@ -71,6 +71,17 @@ pub fn block(height: u64, diff: f64, coin: String, other: bool) {
     });
 }
 
+/// The explorer lookup moved a block already announced
+/// (`miner::relabel_found`): to another chain (`other`) or back to the
+/// coin's blocks, under `coin`.
+pub fn relabel(height: u64, coin: String, other: bool) {
+    push(Alert::Relabel {
+        height,
+        coin,
+        other,
+    });
+}
+
 /// The last run ended in a crash or a watchdog reset (from main at
 /// boot): `reason` is the reset reason.
 pub fn crash(reason: &str) {

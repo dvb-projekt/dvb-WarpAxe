@@ -212,7 +212,8 @@ pub fn chains(set: Coin, seen: Seen, own: bool) -> Vec<Coin> {
         return Vec::new();
     }
     if own {
-        return if set == Coin::Btc {
+        // A hand-typed ticker ("Other") is never checked.
+        return if matches!(set, Coin::Btc | Coin::Other) {
             Vec::new()
         } else {
             vec![set]
@@ -274,10 +275,12 @@ fn hex_header_in(text: &str, hash: &[u8; 32]) -> bool {
 }
 
 /// An HTTP answer about `hash` (header byte order). Found: a 2xx whose
-/// body names the hash (display order, any case) or carries its header
-/// (160 hex characters, Chronik's protobuf `0a 50` + 80 bytes, or the 80
-/// bytes alone). Missing: 404, or 400 where the service answers so.
-/// Anything else is unclear, never "missing".
+/// body carries the block's header (160 hex characters, Chronik's
+/// protobuf `0a 50` + 80 bytes, or the 80 bytes alone), or, unless it is
+/// an HTML page, names the hash as a quoted JSON string (display order,
+/// any case). A web page may echo the hash it was asked about, so a page
+/// counts only with the header. Missing: 404, or 400 where the service
+/// answers so. Anything else is unclear, never "missing".
 pub fn http_answer(status: u16, body: &[u8], hash: &[u8; 32], missing_400: bool) -> Answer {
     if (200..300).contains(&status) {
         if body.len() == 82 && body[0] == 0x0a && body[1] == 0x50 && header_is(&body[2..], hash) {
@@ -287,7 +290,9 @@ pub fn http_answer(status: u16, body: &[u8], hash: &[u8; 32], missing_400: bool)
             return Answer::Found;
         }
         let text = String::from_utf8_lossy(body).to_ascii_lowercase();
-        if text.contains(&crate::block::hash_hex(hash)) || hex_header_in(&text, hash) {
+        let page = text.trim_start().starts_with('<');
+        let quoted = format!("\"{}\"", crate::block::hash_hex(hash));
+        if (!page && text.contains(&quoted)) || hex_header_in(&text, hash) {
             return Answer::Found;
         }
         return Answer::Unclear;
@@ -370,6 +375,37 @@ pub fn electrum_answer(line: &str, hash: &[u8; 32], by_height: bool) -> Rpc {
         // Asked by hash, answered with another block: a broken server.
         Answer::Unclear
     })
+}
+
+/// The services that have shown they work: each has answered "found"
+/// at least once since the settings last changed. Until then a service's
+/// "missing" counts as unclear: a mistyped own URL or an API path that
+/// moved answers 404 to everything, and must not make the coin's own
+/// blocks another chain's. Most work is on the coin set, so a working
+/// service proves itself with its first lookups.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Proven(Vec<&'static str>);
+
+impl Proven {
+    /// None proven yet.
+    pub const fn new() -> Self {
+        Proven(Vec::new())
+    }
+
+    /// Service `who`'s answer as it counts: "found" proves it; "missing"
+    /// from a service not proven yet is unclear.
+    pub fn judge(&mut self, who: &'static str, a: Answer) -> Answer {
+        match a {
+            Answer::Found => {
+                if !self.0.contains(&who) {
+                    self.0.push(who);
+                }
+                Answer::Found
+            }
+            Answer::Missing if !self.0.contains(&who) => Answer::Unclear,
+            a => a,
+        }
+    }
 }
 
 /// A whole lookup's result for one previous block.
@@ -528,11 +564,12 @@ impl Planner {
     }
 
     /// A block was found on work whose previous block is `prev`: asked
-    /// about even in a backoff, unless its verdict is known or its retry
-    /// is coming anyway.
+    /// about even in a backoff, unless it is settled or its retry is
+    /// coming anyway.
     pub fn found_on(&mut self, prev: &[u8; 32], now: u64) {
         let e = self.entry(prev, now);
-        let known = e.verdict.is_some() || e.retry_at.is_some();
+        let known =
+            matches!(e.verdict, Some(Verdict::On(_) | Verdict::NotFound)) || e.retry_at.is_some();
         if !known && !self.found.contains(prev) {
             self.found.push(*prev);
         }
@@ -546,6 +583,17 @@ impl Planner {
             .and_then(|e| e.verdict)
     }
 
+    /// Whether `prev` has a clear verdict (a chain named or "not
+    /// found"): "not checkable" is asked again for a found block.
+    pub fn settled(&self, prev: &[u8; 32]) -> bool {
+        matches!(self.verdict(prev), Some(Verdict::On(_) | Verdict::NotFound))
+    }
+
+    /// Whether a backoff holds the lookups of new blocks at `now`.
+    pub fn quiet(&self, now: u64) -> bool {
+        now < self.quiet_until
+    }
+
     /// What to ask now, if anything: a found block's previous block
     /// first, then a young miss due for its retry, then the current
     /// work's previous block `current` if not asked yet and no backoff
@@ -554,7 +602,7 @@ impl Planner {
         while let Some(p) = self.found.first().copied() {
             self.found.remove(0);
             // Answered meanwhile (the lookup of the work it was on).
-            if self.verdict(&p).is_none() {
+            if !self.settled(&p) {
                 return Some(p);
             }
         }
@@ -731,6 +779,8 @@ mod tests {
         assert_eq!(chains(Coin::Dgb, Seen::Segwit, true), vec![Coin::Dgb]);
         assert_eq!(chains(Coin::Bch, Seen::Cash, true), vec![Coin::Bch]);
         assert!(chains(Coin::Btc, Seen::Cash, true).is_empty());
+        // A hand-typed ticker is never checked, not even by its own node.
+        assert!(chains(Coin::Other, Seen::Segwit, true).is_empty());
     }
 
     #[test]
@@ -773,6 +823,44 @@ mod tests {
         for s in [429, 430, 403, 500, 503, 301] {
             assert_eq!(http_answer(s, b"", &hash, true), Answer::Unclear, "{s}");
         }
+        // A web page or plain text that only echoes the hash it was
+        // asked about: not proof. A page with the header is.
+        let page = format!(
+            "<!doctype html><link rel=canonical href=\"/block/{shown}\"><p>\"{shown}\"</p>"
+        );
+        assert_eq!(
+            http_answer(200, page.as_bytes(), &hash, false),
+            Answer::Unclear
+        );
+        let text = format!("block {shown} unknown");
+        assert_eq!(
+            http_answer(200, text.as_bytes(), &hash, false),
+            Answer::Unclear
+        );
+        let page = format!("<html><pre>{}</pre></html>", hex::encode(&h));
+        assert_eq!(
+            http_answer(200, page.as_bytes(), &hash, false),
+            Answer::Found
+        );
+    }
+
+    #[test]
+    fn a_service_counts_missing_only_once_it_has_found_something() {
+        let mut p = Proven::new();
+        // A mistyped URL answers 404 to everything: never "missing".
+        assert_eq!(p.judge("own URL", Answer::Missing), Answer::Unclear);
+        assert_eq!(p.judge("own URL", Answer::Unclear), Answer::Unclear);
+        assert_eq!(p.judge("own URL", Answer::Found), Answer::Found);
+        assert_eq!(p.judge("own URL", Answer::Missing), Answer::Missing);
+        // Per service.
+        assert_eq!(p.judge("Bitails", Answer::Missing), Answer::Unclear);
+        // All unproven: the lookup is not checkable, not "not found".
+        let mut q = Proven::new();
+        let answers = [
+            (Coin::Bch, q.judge("Fulcrum", Answer::Missing)),
+            (Coin::Bsv, q.judge("WhatsOnChain", Answer::Missing)),
+        ];
+        assert_eq!(Verdict::of(&answers), Verdict::Unclear);
     }
 
     #[test]
@@ -955,6 +1043,25 @@ mod tests {
         assert_eq!(p.next(Some(&e), t + 13), None);
         p.reset();
         assert_eq!(p.verdict(&c), None);
+    }
+
+    #[test]
+    fn a_found_block_is_asked_again_after_not_checkable() {
+        let a = [1u8; 32];
+        let mut p = Planner::new();
+        p.seen(&a, 100);
+        assert_eq!(p.next(Some(&a), 100), Some(a));
+        p.done(&a, Verdict::Unclear, 101);
+        assert!(!p.settled(&a));
+        assert!(p.quiet(150));
+        assert!(!p.quiet(161));
+        // A block found during the outage is asked about, in the quiet.
+        p.found_on(&a, 120);
+        assert_eq!(p.next(Some(&a), 120), Some(a));
+        p.done(&a, Verdict::On(Coin::Bch), 121);
+        assert!(p.settled(&a));
+        p.found_on(&a, 130);
+        assert_eq!(p.next(Some(&a), 130), None);
     }
 
     #[test]
