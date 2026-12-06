@@ -1,9 +1,8 @@
 # Blocks on another chain
 
-Status: offline part built on branch `claude/v0154-coin-check-fd0dd6`
-(cut from `feat/adaptive-ticket-mask` at 8a71728), for v0.1.54. Host
-tests only. No device test yet. The explorer lookup is designed below and
-not built; it waits for a decision on which explorers to use.
+Status: built on branch `claude/v0154-coin-check-fd0dd6` (cut from
+`feat/adaptive-ticket-mask` at 8a71728), for v0.1.54: **Bitcoin only**
+(decision of 6 Dec 2026, below). Host tests only. No device test yet.
 
 ## The problem
 
@@ -68,240 +67,182 @@ What we do differently (decided on 6 Dec):
 
 - **Label, never suppress.** The share still goes to the pool and the
   find stays visible, as Hexfox and johnny9 asked, so a pool's chain
-  switching shows. But the find is named as what it is and kept apart
-  from the coin's blocks.
+  switching shows. But the find is called "not Bitcoin" and kept apart
+  from the Bitcoin blocks.
 - **Use the difficulty, not only the height.** Height cannot tell BCH,
   BSV or eCash from Bitcoin. The difficulty can: BCH is at about 1/270 of
   Bitcoin's.
+- **Bitcoin only, no chain named.** The check runs only while the coin
+  of the pool in use is BTC. It says "Bitcoin" or "not Bitcoin", never
+  which other chain the work is for.
 
-## Telling the chain from the job
+## Decision of 6 Dec 2026: Bitcoin only (variant A)
 
-`warpaxe_stratum::coin` reads each job offline, for every job. It needs
-no setting and no network access.
+The branch first had more: a coin select list (BTC, BCH, BSV, XEC, DGB,
+FIX, Other) with a mapping of old tickers onto it, rules per chain family
+(the Bitcoin Cash line, eCash's miner fund, segwit chains, FixedCoin)
+and an opt-in explorer lookup that asked an internet service per new
+block of non-Bitcoin work to name the chain ("Pool sends: BCH").
 
-1. **Bitcoin or not: the difficulty.**
-   - A job at or above `BTC_FLOOR` (10 T) is Bitcoin. Bitcoin passed
-     10 T in 2019; BCH, the largest of the others, is at about 0.5 T.
-   - mutatrum's quarter rule is an extra test: a job below a quarter of
-     the highest difficulty seen on this connection is not Bitcoin.
-     The classifier starts over with each connection.
-   - The rule only matters for a chain between 10 T and a quarter of
-     Bitcoin's. No such chain exists today.
-   - A difficulty above `MAX_DIFFICULTY` (1e18, about 7,000 times
-     Bitcoin's) is not believed: the job is `unknown` and does not raise
-     the highest seen, so one bogus nbits from a pool cannot turn every
-     real Bitcoin job after it into "not Bitcoin".
-   - A coinbase that pays the miner's own address on a Bitcoin test
-     network (`tb1…`, `bcrt1…`, `m…`/`n…`/`2…`) is Bitcoin whatever its
-     difficulty (`Marks::test_net`): testnet4, signet and regtest.
-2. **The family, for a job that is not Bitcoin: the coinbase.** This
-   comes from the outputs `payout.rs` already decodes; `Payout::marks`
-   carries it.
-   - eCash's miner-fund output (P2SH `d37c4c80…6c60`, consensus-enforced,
-     about 32 % of every eCash coinbase in late 2026) means **eCash**.
-   - A segwit witness commitment (`OP_RETURN aa21a9ed…`) means a segwit
-     chain: **DigiByte, Qbit or a test network** (label `DGB/QBIT`).
-   - Neither means the **Bitcoin Cash line: BCH, BSV or eCash** (label
-     `BCH/BSV/XEC`).
-   - A coinbase that does not parse means only "not Bitcoin" (label `?`).
+Oliver decided against all of that (via WarpAxe #2, 6 Dec):
 
-The witness commitment alone proves nothing, which is why the
-difficulty decides. Qbit carries a commitment. A Bitcoin job for an
-empty block may lack one.
+- **Bitcoin only.** WarpAxe is a Bitcoin miner. With any other ticker
+  the firmware behaves as v0.1.53: the ticker is the unit of the amounts
+  and nothing is checked.
+- **No internet lookup.** The explorer lookup was built (commits
+  c32449d to 43e4d9e) and removed again in d46172d. It needed one TLS
+  session per lookup (about 40–45 KB of internal RAM), told explorers
+  the miner's IP and what it mines, and cost about 36 KB of image.
+- **No chain named.** What the job alone tells about the family (BCH,
+  BSV and eCash look alike, Qbit and DigiByte look alike, FixedCoin
+  looks like either) was never enough to name a chain, so it is not
+  shown at all.
 
-BCH and BSV cannot be told apart from a job. That needs the explorer
-lookup below.
+## Telling Bitcoin from the job
 
-| Chain (6 Dec 2026) | Difficulty | Commitment | Class |
-|---|---|---|---|
-| BTC | 145 T | yes (usually) | `btc` |
-| BCH | 535 G | no | `cash` |
-| BSV | 42 G | no | `cash` |
-| XEC | 7.5 G | no, miner fund | `xec` |
-| Qbit | ~2 G | yes | `segwit` |
-| DGB (SHA-256) | far below 1 G | yes | `segwit` |
-| FIX (FixedCoin) | ~122 M | depends on the pool | `cash` or `segwit` |
-| testnet4 / signet / regtest | low | yes | `btc` when the coinbase pays the miner's test address, else `segwit` |
+`warpaxe_stratum::coin` reads each job offline, for every job, by its
+network difficulty (from nbits). It needs no network access.
 
-### FixedCoin (checked 2026-12-06)
+- A job at or above `BTC_FLOOR` (10 T) is Bitcoin. Bitcoin passed 10 T in
+  2019; BCH, the largest of the others, is at about 0.5 T.
+- mutatrum's quarter rule is an extra test: a job below a quarter of the
+  highest difficulty seen on this connection is not Bitcoin. The
+  classifier starts over with each connection. The rule only matters
+  for a chain between 10 T and a quarter of Bitcoin's; no such chain
+  exists today.
+- A difficulty above `MAX_DIFFICULTY` (1e18, about 7,000 times
+  Bitcoin's) is not believed: the job is `unknown` and does not raise the
+  highest seen, so one bogus nbits from a pool cannot turn every real
+  Bitcoin job after it into "not Bitcoin".
+- A coinbase that pays the miner's own address on a Bitcoin test network
+  (`tb1…`, `bcrt1…`, `m…`/`n…`/`2…`) is Bitcoin whatever its difficulty
+  (`Payout::test_net`): testnet4, signet and regtest.
+- **Job memory.** Each job id the miner takes is kept with its class and
+  its nbits (64 per session). A block is judged by the class of its own
+  job, not of whatever job is current. A job not on record (an earlier
+  session's, or an id the new session reuses with other nbits) goes by
+  its difficulty alone (`coin::by_difficulty`).
 
-FixedCoin is a Bitcoin Core fork (repository `Fixed-Blockchain/fixedcoin`,
-v30 of 27 Sep 2026): segwit and taproot active from block 0, bech32
-prefix `fix`, P2PKH version byte 1, P2SH version byte 0, 600 s blocks,
-ASERT difficulty (one-day half-life since height 52,560), no dev-fund
-output in its consensus rules.
+The coinbase's segwit witness commitment is not used. It cannot tell
+Bitcoin from another chain: Qbit carries one, and a Bitcoin job for an
+empty block may lack one. The difficulty decides.
 
-Its coinbases do not tell it apart:
-
-- The witness commitment depends on the pool. Blocks 60,302–60,308 read
-  from its public explorer: the Mining-Dutch blocks (about half of all,
-  per miningboard) pay one P2PKH output and carry no commitment when
-  the block has no witness transaction. The ckpool-based pool
-  (heliospool) and an unnamed one always carry it.
-- Mining-Dutch coinbases carry a merged-mining marker (`fabe6d6d`), which
-  Bitcoin pools that merge-mine carry too.
-- No fixed output (like eCash's miner fund) and no address form that
-  shows in a script.
-
-Its difficulty, about 122 M at height 60,340 (6 Dec 2026; 18 M to 570 M
-over the past year), is around a million times below Bitcoin's, so it is
-never taken for Bitcoin, but it overlaps DigiByte's range, and its peak
-was only about 13 times below eCash's current difficulty. A difficulty
-band would break with the next swing.
-
-So the classifier keeps FIX as "fits any class that is not Bitcoin"
-(`Family::AnyAlt`). With the coin set to FIX that is right. With
-another coin set, a FIX job is "not Bitcoin" (correct) but shows under
-the label of the family its coinbase looks like.
+| Chain (6 Dec 2026) | Difficulty | Class |
+|---|---|---|
+| BTC | 145 T | `btc` |
+| BCH | 535 G | `notbtc` |
+| BSV | 42 G | `notbtc` |
+| XEC | 7.5 G | `notbtc` |
+| Qbit | ~2 G | `notbtc` |
+| DGB (SHA-256), FIX | far below 1 G | `notbtc` |
+| testnet4 / signet / regtest | low | `btc` when the coinbase pays the miner's test address, else `notbtc` |
 
 ## The coin setting
 
-`coinTicker` used to be free text that only set the unit of the
-coinbase amounts. It is now a select list: BTC, BCH, BSV, XEC (eCash),
-DGB, FIX, and "Other" with a text field.
-
-The stored value stays a plain ticker, so older firmware and AxeOS
-tools read it as before. `coin::normalize` maps what was stored before:
-
-- names and old tickers map to the listed coins (`bch`, `BCHN`,
-  `Bitcoin Cash` → BCH; `eCash`, `BCHA` → XEC; `DigiByte` → DGB;
-  `FixedCoin` → FIX; `XBT` → BTC);
-- an empty value becomes BTC;
-- anything else is kept, in upper case and cut to 12 characters. This
-  is "Other". The API takes 1 to 12 letters or digits for it (the names
-  above, up to 24 characters with spaces or dashes, are mapped first).
-
-The mapping runs when the config is read at boot (in RAM; it is stored
-with the next save) and on every PATCH, so a saved pool profile's coin
-follows when it is used. The web UI shows saved pools under the mapped
-ticker.
+`coinTicker` stays free text, as before v0.1.54: 1 to 8 letters or
+digits, stored in upper case, empty read as BTC. It is the unit of the
+coinbase amounts. The check runs only while the coin of the pool in use
+is BTC (`coin::checks`: trimmed, any case; empty counts as BTC). Any
+other ticker behaves exactly as in v0.1.53: no check, no hint, a block
+is a block under that ticker.
 
 ### The fallback pool's coin
 
 The fallback pool has its own field, `fallbackCoinTicker`, with the same
-list plus **"Same as main pool"** in first place (stored empty). The
-check, the block records, the amounts' unit and the payout check use
-the coin of the pool in use (`Config::pool_coin`, API `coinActive`).
+rules. The check, the block records, the amounts' unit and the payout
+check use the coin of the pool in use (`Config::pool_coin`, API
+`coinActive`).
 
-A config from before v0.1.54 has no such field. It reads as empty, so
-the fallback follows the main pool. That is the safer of the two
-readings:
+A config from before v0.1.54 has no such field (no firmware before
+v0.1.54 stored one), so it reads as **BTC**, the default. Why BTC and
+not "as the main pool":
 
-- Both pools on one coin is the common setup. A default of BTC would
-  turn every block of a BCH user's BCH fallback into a "block on another
-  chain".
-- A block on Bitcoin work is a Bitcoin block whatever is set, so
-  following the main pool can never hide a Bitcoin block. At worst a
-  BTC main pool with a BCH fallback shows the mismatch notice until
-  the fallback's coin is set, which is how the check behaved before the
-  field was added.
+- WarpAxe is for Bitcoin. A BTC user's fallback is checked from the
+  first start, without a setting to touch.
+- A BCH user with a BCH fallback sees, while on the fallback, the
+  amounts in BTC, the hint "Pool sends no Bitcoin work", and a block
+  there as "not Bitcoin", until the fallback's coin is set. All of that
+  is true, nothing is hidden, and a block is still recorded.
 
-The API takes an empty value (same as the main pool) or a ticker as for
-`coinTicker`.
+## A block that is not Bitcoin
 
-### What fits
+A find on a job that is not Bitcoin while BTC is set (`coin::other_chain`)
+is a block on another chain.
 
-The check compares the coin of the pool in use with the job's class:
-
-| Set | Fits |
-|---|---|
-| BTC | `btc` only |
-| BCH, BSV | `cash` |
-| XEC | `cash`, `xec` (the fund could move) |
-| DGB | `segwit` |
-| FIX | anything that is not Bitcoin (its coinbase depends on the pool) |
-| Other | not checked (`unchecked`, grey) |
-
-There are four results: `match`, `mismatch`, `unknown` (no job yet, or a
-job that is not Bitcoin but whose family cannot be read while a coin
-other than BTC is set) and `unchecked`. Only `mismatch` is a warning.
-`unknown` and `unchecked` are grey, never a warning.
-
-## A block on another chain
-
-A find on a job that is not Bitcoin and does not fit the coin set is a
-block on another chain (`coin::other_chain`). A ticker typed by hand is
-never contradicted. A find on Bitcoin work is a Bitcoin block whatever
-the setting.
-
-- **Stored apart.** It is kept under the chain's label, for example
-  `BCH/BSV/XEC`, so its height never counts against the coin's. BCH's
-  height being above Bitcoin's must not make the next Bitcoin block look
-  like a leftover.
+- **Stored apart.** It is kept under the coin `not BTC`
+  (`coin::NOT_BTC`), so its height never counts against a Bitcoin
+  block's. BCH's height being above Bitcoin's must not make the next
+  Bitcoin block look like a leftover.
   - It is counted in `o` (stored only once there is one), not in `n`.
   - The last block's record carries `other: true`.
+  - "not BTC" stands for any chain, so such a find is never dropped for
+    its height, only for a parent already recorded.
   - A downgrade keeps `n` unchanged, and older firmware drops `o` the
     next time it writes a block (it does not know the field; unknown
     fields are not refused, so the records still read). If `n` > 0, the
-    older UI shows an other-chain last block as a normal block with the
-    label as its coin.
-  - A label may stand for several chains (`BCH/BSV/XEC`, `DGB/QBIT`,
-    `?`), so an other-chain find is never dropped for its height, only
-    for a parent already recorded.
-- **Its status** stays `unknown`: `miner::watch_block` does not judge an
-  other-chain block, because the pool's tip under the same label may be
-  another chain's. Coin blocks are judged only on work of the same coin
-  (`coin::block_coin` keys the tip), so BTC work never confirms or
-  orphans a BCH block. A find on Bitcoin work is kept under `BTC` even
-  when another listed coin is set.
-- **Event**: `block_other` (height, chain), in place of `block_found`.
-- **Discord**: "⚠️ block on another chain (BCH/BSV/XEC) at height …: the
-  pool sent work that is not for the configured coin, so this is not a
-  block of that coin". There is no confetti emoji and no network
-  difficulty of whatever job is current.
+    older UI shows a last block that is not Bitcoin as a normal block
+    with "not BTC" as its coin and no explorer link.
+- **Its status** stays `unknown`: `miner::watch_block` does not judge
+  it, because the pool's tip says nothing about another chain. Bitcoin
+  blocks are judged only on Bitcoin work (`coin::block_coin` keys the
+  tip), so the tip of non-Bitcoin work never confirms or orphans a
+  Bitcoin block.
+- **Event**: `block_other` (height, the job's network difficulty), in
+  place of `block_found`: "block … found on work that is not Bitcoin
+  (network difficulty 2.10G): not a Bitcoin block, counted separately".
+- **Discord**: "⚠️ block on another chain at height …, difficulty …
+  (network …): the pool sent work that is not Bitcoin, so this is not a
+  Bitcoin block". The network difficulty is the job's own, not the
+  current job's. No confetti emoji.
 - **API**: `lastBlock.otherChain`, `otherChainBlocksTotal` (stored) and
   `otherChainFound` (RAM, like `blockFound`). `blocksFoundTotal` and
-  `blockFound` count only the coin's blocks.
+  `blockFound` count only the Bitcoin blocks (with another ticker set:
+  every block, as before).
 - **Web UI, variant B**: a neutral banner, "Block on another chain",
-  with a red "not Bitcoin" chip. A gold ₿ is struck through by a red
-  line and wobbles three times.
+  with a red "not Bitcoin" chip, the height and the time. A gold ₿ is
+  struck through by a red line and wobbles three times.
   - Under `prefers-reduced-motion` it stays still, struck.
   - The page is redrawn with every poll, so the animation runs on from
     its first showing (negative delays) and plays once per block, not
     once per poll.
   - There is no explorer link. The hash is shown, not linked.
-  - The chain is named as the job showed it.
   - The dashboard's block count adds "n on other chains".
-  - The old height test stays as a fallback for blocks recorded before
-    v0.1.54.
+  - The old height test stays for blocks recorded before v0.1.54.
 - **LCD** (`docs/screenshots/lcd-other-chain.png`):
   - In place of the warp jump, a gold ₿ is drawn with lines (the fonts
     have no ₿). A red strike grows across it in 0.6 s, then it wobbles
     ±0.18 rad, dying out over 1.6 s.
-  - Beside it: "OTHER CHAIN", a red "not Bitcoin" chip, "Block <height>
-    · <chain>" and "Not counted as a block".
+  - Beside it: "OTHER CHAIN", a red "not Bitcoin" chip, "Block <height>"
+    and "Not counted as a block".
   - The screen is in the display languages. A key closes it, as before.
 - **OLED** (`docs/screenshots/oled-other-chain.png`):
   - A 1-bit ₿, 24 × 24 (a ring and the letter as a bitmap). The strike
     grows pixel by pixel, then it wobbles ±2 px.
-  - Beside it: "OTHER CHAIN", "BLOCK <height>" and the chain.
-  - The 5×7 font has no `!` or `?`, so "COIN ?" is not possible. A chain
-    that cannot be read shows as "NOT BITCOIN".
+  - Beside it: "OTHER CHAIN", "BLOCK <height>" and "NOT BITCOIN".
 - **Display demo**: `POST /api/v1/display/demo?event=otherblock`.
 
-## While the pool's work does not fit
+## While the pool's work is not Bitcoin
 
-- **Dashboard**: the Pool card has a line "Set: BTC · pool sends:
-  BCH/BSV/XEC". It is amber on a mismatch, grey when the result is
-  unknown or unchecked.
-- **Hint bar**: on a mismatch an amber bar sits above the cards and
-  links to the Pool page.
-- **LCD**: the Pool page's last row is "Coin · pool sends" (amber on a
-  mismatch). The pool's tag moved beside the worker. Every page shows a
-  3-px amber bar along the bottom (`docs/screenshots/lcd-coin-mismatch.png`).
-- **OLED**: the pool and block slides show "POOL BCH/BSV/XEC" in their
-  second line ("POOL NOT BTC" when the family cannot be read).
-- **Events**: `coin_mismatch` (set, seen) when a stretch starts and
-  `coin_match` when the work fits again, or the setting moves to Other.
+- **Dashboard**: an amber hint above the cards, "Pool sends no Bitcoin
+  work", with the job's network difficulty; it links to the Pool page.
+- **LCD**: the Pool page's last row reads "Pool sends: no Bitcoin work"
+  in amber, in place of the pool's scriptsig. Every page shows a 3-px
+  amber bar along the bottom (`docs/screenshots/lcd-coin-mismatch.png`).
+- **OLED**: the pool and block slides show "POOL NOT BTC" in their
+  second line.
+- **Events**: `coin_mismatch` (the job's network difficulty) when a
+  stretch starts and `coin_match` when the work is Bitcoin again.
   - They are written at most once per 10 minutes (`MISMATCH_EVENT_S`).
   - A stretch whose start was not written writes no end either.
+  - A switch to a pool whose coin is not BTC ends the stretch in the
+    log only; the pool switch's own event says what happened.
   - The dashboard follows every job, so the hint shows even when no
     event is written.
-  - There is no Discord message for a mismatch.
-- **API** (`/api/system/info`): `coinSeen` (`btc`, `cash`, `xec`,
-  `segwit`, `other` or empty), `coinSeenLabel` and `coinCheck`, all
-  emptied when the pool session ends; `coinActive` (the coin of the pool
-  in use) and `fallbackCoinTicker`.
+  - There is no Discord message for it.
+- **API** (`/api/system/info`): `coinSeen` (`btc`, `notbtc` or empty)
+  and `coinCheck` (`match`, `mismatch`, `unknown`, `unchecked`), both
+  emptied when the pool session ends; `coinActive` (the coin of the
+  pool in use) and `fallbackCoinTicker`.
 
 Braiins' Qbit jobs come in short runs among Bitcoin jobs, so the hint
 can come and go within a minute. That is what the pool sends, and it is
@@ -309,12 +250,11 @@ shown as such.
 
 ## Cost
 
-- **Image**: +20.8 KB (below).
-- **RAM**: one `Seen` (1 byte) per notify and per job id kept (64), the
-  classifier (8 bytes), the mismatch watch (about 24 bytes) and three
-  `&'static str` in the stratum state.
-- **CPU**: per notify, two byte compares per coinbase output. The
-  outputs are already walked for the payout.
+- **Image**: +18.6 KB (below).
+- **RAM**: one `Seen` (1 byte) per notify and, with its nbits, per job
+  id kept (64), the classifier (8 bytes), the mismatch watch (about
+  24 bytes) and two `&'static str` in the stratum state.
+- **CPU**: one comparison per notify.
 
 ## Image size
 
@@ -324,168 +264,36 @@ printf and stack realign all pass), `espflash save-image`:
 | | Image | Below 0x2F0000 |
 |---|---|---|
 | 8a71728 (v0.1.53 cut) | 2,987,408 B | 92,784 B |
-| this branch (734230b) | 3,008,224 B | 71,968 B |
-| difference | +20,816 B | |
+| 734230b (first offline version) | 3,008,224 B | 71,968 B |
+| cccf507 (Bitcoin only) | 3,006,032 B | 74,160 B |
+| difference to 8a71728 | +18,624 B | |
 
-Where it went (`tools/image-breakdown.py`):
-
-| Part | Increase |
-|---|---|
-| Web UI, gzip | +4.3 KB |
-| Firmware crate code | +8.8 KB |
-| Workspace crates (`coin`, events, alerts) | +4.4 KB |
-| Strings, other rodata and the audit fixes | about +3.3 KB |
-
-Most of the firmware code is the two display screens, inlined into
-`Ui::lcd` (+3.5 KB) and `Ui::frame` (+1.3 KB). The total is more than the
-5–10 KB estimated beforehand. If room gets short, the LCD ₿ could become a
-sprite in place of the polylines; that was not tried.
-
-## The explorer lookup (designed, not built)
-
-What the job cannot tell: BCH against BSV (and against eCash without its
-fund output), and DGB against Qbit or a test network. An opt-in lookup
-can tell. Once per new block of a job that is not Bitcoin, ask an
-explorer of the set chain whether the job's previous-block hash is a
-block there.
-
-- **Switch**: `coinLookup` (bool, default off), in the Pool card under
-  the coin select. Its text says what the explorer learns.
-  - It is never used for BTC or for a job of class `btc`; Bitcoin is
-    told offline.
-  - It is never used for "Other": there is no known explorer.
-- **When**: only for a block found on work that is not Bitcoin (a block
-  on another chain, or a block of a non-BTC coin set), from a background
-  thread (not the stratum thread). The job's previous-block hash is
-  looked up on the set chain.
-  - Not once per new block of every non-Bitcoin job, as first drafted:
-    that is 144 requests a day per miner on BCH, which a fleet behind
-    one address would push past the daily caps below, and it would tell
-    the explorer about every block the miner works on.
-  - A miss on a block younger than 60 s is retried once after 30 s,
-    because explorers lag a little behind the network.
-- **Answer**:
-  - Found means the chain is named for sure ("BCH", "BSV").
-  - Not found on the set chain (after the retry) means "another chain,
-    not <set>".
-  - An unreachable explorer, an error, a timeout or any other status
-    means "not checkable": grey, never a warning, and it does not
-    change the offline verdict.
-  - The lookup only narrows the label. It never turns a block into a
-    coin block or back, and it never holds back a share.
-
-### Recommended services (checked live on 2026-12-06)
-
-No single service covers the three chains well:
-
-- **Blockchair** still lists BSV in its docs, but `/bitcoin-sv/stats`
-  answered 404. Without a key it allows 1440 requests a day and 30 a
-  minute per IP, asks constant users for a key, and blocked our test
-  address (status 430) after about four requests. Not recommended.
-- Trezor's Blockbook (BCH), the Bitcoin Unlimited explorer and
-  fullstack.cash answer non-browser clients with a Cloudflare challenge
-  or an HTML page. Not usable.
-
-| Chain | Primary | Fallback |
-|---|---|---|
-| BCH | Fulcrum servers (Electrum-Cash protocol, TLS on 50002), a list of at least three volunteer servers, rotated | Bitcore (BitPay): `GET https://api.bitcore.io/api/BCH/mainnet/block/{hash}` |
-| BSV | WhatsOnChain (BSV Association): `GET https://api.whatsonchain.com/v1/bsv/main/block/{hash}/header` | Bitails: `GET https://api.bitails.io/block/{hash}/header` |
-| XEC | Chronik (in the Bitcoin ABC node): `GET https://chronik.e.cash/block-header/{hash}` | the ABC node's Electrum server, `electrum.bitcoinabc.org:50002`, or another Chronik instance |
-| DGB, Qbit, FIX | none known; own URL only | – |
-
-Why:
-
-- **BCH, Fulcrum.** No key, no documented cap, several independent
-  operators, and the smallest answer: after `server.version`,
-  `blockchain.header.get ["<hash>"]` returns about 230 B (`height`,
-  `hex`) or the error "Block not found". It is line-delimited JSON-RPC
-  over TLS, the same framing as Stratum V1, so the firmware already has
-  most of the client. The servers are run by volunteers with no stated
-  privacy policy, hence several and rotation. Bitcore is the REST
-  fallback (about 600 B JSON, 404 with 15 B when unknown; no documented
-  limit). Blockchain.com's haskoin-store
-  (`api.blockchain.info/haskoin-store/bch/block/{hash}?notx=true`) is a
-  second REST option.
-- **BSV, WhatsOnChain.** No key up to 3 requests a second; about 630 B
-  JSON with a `hash` field. An unknown hash answers 400 with an empty
-  body (not 404). Its privacy page says it collects IP addresses and
-  browser details. Bitails as fallback: no key up to 1000 requests a
-  day; about 320 B, the raw header without a hash field, so the
-  firmware checks the header's double SHA-256; 404 when unknown.
-- **eCash, Chronik.** Run by the eCash node itself; the header route
-  answers 82 B of protobuf (`0a 50` and the 80-byte header), 404 with
-  88 B when unknown. The smallest of all. No key; limits and privacy
-  are not documented. The ABC Electrum server answers
-  `blockchain.header.get` like Fulcrum.
-
-**Roots.** Every service above chains to a root in the pinned bundle
-(cacert 2026-10-20): ISRG Root X1 or X2 (Let's Encrypt, also behind
-Cloudflare), GTS Root R4 (Bitcore, Bitails) or DigiCert Global Root G2
-(Blockchain.com). Let's Encrypt now issues from its "Gen Y"
-intermediates, whose roots (ISRG Root YR/YE) are not in the bundle;
-the servers still send a cross-signature up to X1/X2, so verification
-works today. When Mozilla adds the Y roots, the next bundle update
-should take them in. The ECDSA chains need P-384 in mbedTLS, which the
-release build has (`CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED=y`).
-
-**Rate limits.** One lookup per found block per miner is far below
-every limit, even for a fleet behind one address: blocks on another
-chain are rare.
-
-**Own URL (override).** One field, two forms:
-
-1. `electrums://host:port` (or `electrum://` without TLS, LAN only): a
-   Fulcrum, ElectrumX or ABC node. `server.version` with `["1.4","1.6"]`,
-   then `blockchain.header.get(hash)`. A server that does not know the
-   method is asked `blockchain.block.header(height)` with the height
-   from the coinbase (BIP34), and the hash compared.
-2. An `https://` template with `{hash}`. 2xx and the hash in the body,
-   or an 80-byte header (160 hex characters) whose double SHA-256 is the
-   hash, means found; 404 (and WhatsOnChain's 400) means not found;
-   anything else is "not checkable".
-
-A set URL replaces the built-in services, and nothing else is asked.
-
-- **Cost**:
-  - One TLS session per lookup, through the existing `link.rs` with the
-    pinned CA bundle. During the handshake that is about 40–45 KB of
-    internal RAM, as for an update check. The bundle must hold the
-    explorer's root; all recommended services chain to roots in it
-    (above).
-  - The answer is read and dropped, under 4 KB with a cap.
-  - About 5–10 KB of image (the client exists; this adds the URL
-    building, the verdict and the setting).
-  - Only one lookup at a time, never while an update or a self-test
-    runs.
-- **Privacy** (why it is off by default): the explorer learns the
-  miner's IP address, that it mines (or is sent work of) that chain, and
-  when. One request per block is a clear pattern. A home-run Fulcrum
-  server avoids this.
-
-**Open decision for the maintainer:** whether to build the lookup at
-all, with the services above as the defaults, or with the own URL only
-(no built-in services, the most private). Also whether the switch
-belongs on the Pool page or in Settings → Privacy.
+Against 4dfd279, the offline version with the coin list and families
+before the lookup, the Bitcoin-only check is 8.6 KB smaller in the
+sections (`tools/image-breakdown.py`: 3,014,536 → 3,005,912 B). Most of
+it is the workspace crates' code (−3.1 KB) and Rust's Unicode case
+tables (−2.2 KB), which the ticker mapping's `to_uppercase` pulled in.
+Most of what remains is the two display screens and the web UI's banner.
 
 ## Open points
 
-- **FIX under another coin's label**: with the coin set to BTC, a block
-  on FixedCoin work shows as `BCH/BSV/XEC` (no commitment) or
-  `DGB/QBIT` (with one); see "FixedCoin" above. It is still a block on
-  another chain, never a Bitcoin block.
 - **Test networks** on a pool account (the worker name is not an
-  address, so the coinbase does not show a test address): testnet4 or
-  regtest work is then "not Bitcoin", and a block shows as a block on
-  another chain (`DGB/QBIT`). Set "Other: TBTC" for such a setup.
+  address, so the coinbase does not show a test address): with BTC set,
+  testnet4 or regtest work is "not Bitcoin". Set the ticker to `TBTC`
+  (or anything other than BTC) for such a setup.
+- **A job not on record** (a find for an earlier session's job) goes by
+  its difficulty alone, without the test-network mark: on a test network
+  such a find is "not Bitcoin".
 - **Translations**: the strings in ES, FR, IT, PT, JA and ZH (web UI) and
   ES, FR, IT, PT (display) were written without a native-speaker
   review, which `tools/i18n-apply.py` asks for.
 - **Device test** by WarpAxe #2:
   - the display demo `otherblock` on an LCD and an OLED board;
-  - the dashboard against a pool that sends another chain's work (for
-    example a local ckpool on testnet4 with the coin set to BTC: with a
-    `tb1…` worker it must read `btc`, with a plain account name
-    `segwit`);
-  - a downgrade to v0.1.53 with a stored other-chain block.
-- **Manual and README**: the coin select, the banner and the new API
-  fields still need to go into the manual at the cut.
+  - the dashboard against a pool that sends work that is not Bitcoin
+    (for example a local ckpool on testnet4 with the coin set to BTC:
+    with a `tb1…` worker it must read `btc`, with a plain account name
+    `notbtc`);
+  - a fallback pool with another ticker (no check while on it);
+  - a downgrade to v0.1.53 with a stored block that is not Bitcoin.
+- **Manual and README**: the fallback pool's coin, the banner and the new
+  API fields still need to go into the manual at the cut.

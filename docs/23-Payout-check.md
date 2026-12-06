@@ -28,7 +28,8 @@ pool that keeps more of the reward than the fee limit the owner set
 - **Never checked**: a worker name that is not an address (a pool account:
   `Wallet::parse` fails, the pool pays outside the coinbase), a pool that
   has never paid the address, and an address for a coin other than the
-  one set in `coinTicker`. A Bitcoin address counts on `BTC` (or no
+  one set in `coinTicker` (on the fallback pool `fallbackCoinTicker`,
+  since v0.1.54). A Bitcoin address counts on `BTC` (or no
   ticker), any other coin's address on any other ticker. Where the two
   disagree, the check stays out.
 - **Evidence.** Only a job whose coinbase was fully decoded counts, and

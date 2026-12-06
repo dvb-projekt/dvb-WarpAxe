@@ -814,6 +814,11 @@ back at any time with `GET /api/v1/display/frame`.
   `coinbaseValueTotalSatoshis` and `coinbaseValueUserSatoshis` with
   `coinbaseOwnAddress` (the worker name is an address) and
   `coinbaseBitcoin` (it is a Bitcoin one) and the pool's `coinTicker`,
+  with since v0.1.54 the fallback pool's `fallbackCoinTicker` (BTC when
+  not set), `coinActive` (the coin of the pool in use), and the Bitcoin
+  check while that coin is BTC (docs/26): `coinSeen` (`btc`, `notbtc`,
+  empty without a job) and `coinCheck` (`match`, `mismatch`, `unknown`,
+  or `unchecked` for any other coin),
   `overheat_temp` (the chip stop in force) with `overheatTempMax` and
   `vrOverheatTemp`,
   `temptarget` (the fan target, under ESP-Miner's name) so a tuner keeps
@@ -860,7 +865,10 @@ back at any time with `GET /api/v1/display/frame`.
   ones on the parent of one of the last few recorded blocks, at a lower
   height, or at the same height unless the stored one was orphaned,
   only count in `blockFound`), both
-  kept across restarts, `poolsUnavailable` (no pool answers, since
+  kept across restarts; since v0.1.54 a block on work that is not
+  Bitcoin while BTC is set counts in neither but in `otherChainFound`
+  and `otherChainBlocksTotal`, with `lastBlock.otherChain` true and
+  `coin` "not BTC" (docs/26), `poolsUnavailable` (no pool answers, since
   v0.1.42; the chips are off for it, `chainStopped`, except on a board
   without chips, during a first start and while a self-test runs), and AxeOS's `hashrateMonitor` (per chip the
   hashrate from the chip's own counters, its domains — four, eight on the
