@@ -783,11 +783,11 @@
   "evd_cores_back": "chip {c}: todos os {of} grupos de núcleos ativos novamente",
   "blk_other_total": "{n} em outras cadeias",
   "blk_other_title": "Bloco em outra cadeia",
-  "blk_other_note": "O pool enviou trabalho que não é de Bitcoin enquanto a moeda está definida como BTC. Este share atingiu a dificuldade, bem mais baixa, desse trabalho: não é um bloco de Bitcoin e é contado separadamente dos seus blocos.",
+  "blk_other_note": "O pool enviou trabalho que não é de Bitcoin enquanto a moeda está definida como BTC. Esta share atingiu a dificuldade, bem mais baixa, desse trabalho: não é um bloco de Bitcoin e é contada separadamente dos seus blocos.",
   "coin_not_btc": "não é Bitcoin",
   "coin_mm_title": "O pool não envia trabalho de Bitcoin",
   "coin_mm_dash": "A moeda está definida como BTC, mas o trabalho atual do pool não é de Bitcoin (dificuldade da rede {d}). Um bloco encontrado nele não é um bloco de Bitcoin.",
   "evd_block_other": "bloco {h} encontrado em trabalho que não é de Bitcoin (dificuldade da rede {d}), contado separadamente",
   "evd_coin_mismatch": "o pool envia trabalho que não é de Bitcoin (dificuldade da rede {d})",
-  "evd_coin_match": "o pool voltou a enviar trabalho de Bitcoin"
+  "evd_coin_match": "o pool volta a enviar trabalho de Bitcoin"
 }
