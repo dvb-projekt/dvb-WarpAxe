@@ -159,13 +159,12 @@ pub struct StratumState {
     /// Neither the main nor (where one is set) the fallback pool
     /// answers: the chips are off until one sends work again.
     pub pools_unavailable: bool,
-    /// What the current job is for (`warpaxe_stratum::coin::Seen`):
-    /// empty before the first job.
+    /// Whether the current job is Bitcoin work
+    /// (`warpaxe_stratum::coin::Seen`): `btc`, `notbtc`, empty before
+    /// the first job.
     pub coin_seen: &'static str,
-    /// Its label (`BTC`, `BCH/BSV/XEC`, …), as the displays show it.
-    pub coin_seen_label: &'static str,
-    /// The coin set against it: `match`, `mismatch`, `unknown`,
-    /// `unchecked` (docs/26).
+    /// The check of it (docs/26): `match`, `mismatch`, `unknown`, or
+    /// `unchecked` when the coin of the pool in use is not BTC.
     pub coin_check: &'static str,
 }
 
@@ -388,91 +387,61 @@ pub fn job_seen(job_id: &str, nbits: u32) -> Seen {
         .rev()
         .find(|(id, _, _, n)| id == job_id && *n == nbits)
         .map(|(_, _, s, _)| *s);
-    on_record.unwrap_or_else(|| {
-        let d = coinbase::nbits_difficulty(nbits);
-        if !(d.is_finite() && d > 0.0) {
-            Seen::Unknown
-        } else if d >= coin::BTC_FLOOR {
-            Seen::Bitcoin
-        } else {
-            Seen::NotBitcoin
-        }
-    })
+    on_record.unwrap_or_else(|| coin::by_difficulty(coinbase::nbits_difficulty(nbits)))
 }
 
 /// The coin check of the running connection (docs/26).
 struct CoinWatch {
     classify: coin::Classifier,
     watch: coin::MismatchWatch,
-    /// The coin a told mismatch was against: its end names that coin,
-    /// also after a switch to a pool with another coin.
-    told: String,
 }
 static COIN: Mutex<CoinWatch> = Mutex::new(CoinWatch {
     classify: coin::Classifier::new(),
     watch: coin::MismatchWatch::new(),
-    told: String::new(),
 });
 
-/// The coin of the pool in use (`Config::pool_coin`): what its jobs
-/// are checked against and its blocks are kept under.
+/// The coin of the pool in use (`Config::pool_coin`): whether its jobs
+/// are checked, and what its blocks are kept under.
 pub fn active_coin() -> String {
     let fallback = using_fallback();
     config::with(|c| c.pool_coin(fallback).to_string())
 }
 
-/// One job's class (its network difficulty and its coinbase's marks),
-/// checked against the coin of the pool in use; a mismatch starting or
-/// ending is an event (rate-limited, `coin::MISMATCH_EVENT_S`). From the stratum
-/// threads: the event goes to the queue the main loop writes from.
-fn coin_job(net_diff: f64, marks: coin::Marks) -> Seen {
+/// One job's class (its network difficulty; `test_net` its coinbase
+/// pays the miner's own test-network address), checked while the coin
+/// of the pool in use is BTC; the work stopping or starting to be
+/// Bitcoin is an event (rate-limited, `coin::MISMATCH_EVENT_S`). From
+/// the stratum threads: the event goes to the queue the main loop
+/// writes from.
+fn coin_job(net_diff: f64, test_net: bool) -> Seen {
     let ticker = active_coin();
-    let expected = coin::Coin::of(&ticker);
-    let (seen, check, tell, was) = {
+    let (seen, check, tell) = {
         let mut g = COIN.lock().unwrap();
-        let seen = g.classify.job(net_diff, marks);
-        let check = coin::check(expected, seen);
+        let seen = g.classify.job(net_diff, test_net);
+        let check = coin::check(&ticker, seen);
         let tell = g.watch.job(check, diag::uptime_s());
-        // The end names the coin the start was against (the pool in use
-        // may have changed since).
-        let was = match tell {
-            coin::Tell::Start => {
-                g.told = ticker.clone();
-                String::new()
-            }
-            coin::Tell::End => std::mem::take(&mut g.told),
-            coin::Tell::Nothing => String::new(),
-        };
-        (seen, check, tell, was)
+        (seen, check, tell)
     };
     match tell {
         coin::Tell::Start => {
-            log::warn!(
-                "stratum: the pool sends work that is not {ticker} (difficulty {}, it looks like {})",
-                fmt_difficulty(net_diff),
-                seen.label()
-            );
-            crate::events::record(
-                "pool",
-                warpaxe_diag::events::detail::coin_mismatch(&ticker, seen.label()),
-            );
+            let d = warpaxe_alerts::message::si(net_diff);
+            log::warn!("stratum: the pool sends work that is not Bitcoin (network difficulty {d})");
+            crate::events::record("pool", warpaxe_diag::events::detail::coin_mismatch(&d));
+        }
+        // The check stopped because the pool in use is not set to BTC
+        // (a switch to a fallback pool with another coin): the pool
+        // switch's own event says what happened.
+        coin::Tell::End if check == coin::Check::Unchecked => {
+            log::info!("stratum: the pool in use is set to {ticker}: its work is not checked");
         }
         coin::Tell::End => {
-            // After a switch to a pool with another coin, "fits X again"
-            // would name a coin that never mismatched: the pool switch's
-            // own event says what happened, the log says the rest.
-            if was.is_empty() || was == ticker {
-                log::info!("stratum: the pool's work fits {ticker} again");
-                crate::events::record("pool", warpaxe_diag::events::detail::coin_match(&ticker));
-            } else {
-                log::info!("stratum: no more work that is not {was}: the pool in use mines {ticker}");
-            }
+            log::info!("stratum: the pool sends Bitcoin work again");
+            crate::events::record("pool", warpaxe_diag::events::detail::coin_match());
         }
         coin::Tell::Nothing => {}
     }
     update(|st| {
         st.coin_seen = seen.word();
-        st.coin_seen_label = seen.label();
         st.coin_check = check.word();
     });
     seen
@@ -1806,7 +1775,7 @@ fn session(
                     );
                 }
                 let prev = *prepared.prev_hash();
-                let seen = coin_job(net_diff, pay.as_ref().map(|p| p.marks).unwrap_or_default());
+                let seen = coin_job(net_diff, pay.as_ref().is_some_and(|p| p.test_net));
                 publish(Feed::V1(s.clone(), prepared), clean, seen);
                 if !clean
                     && first_job
@@ -1882,7 +1851,6 @@ impl Drop for SenderGuard {
         // showing the last session's coin check.
         update(|st| {
             st.coin_seen = "";
-            st.coin_seen_label = "";
             st.coin_check = "";
         });
     }
@@ -2313,7 +2281,7 @@ fn on_v2_event(ev: Event, user: &str, started: &Instant) -> anyhow::Result<()> {
                 log::info!("stratum: sv2 job {job_id} ntime {} clean {clean}", t.ntime);
             }
             let prev = t.prev_hash;
-            let seen = coin_job(net_diff, pay.as_ref().map(|p| p.marks).unwrap_or_default());
+            let seen = coin_job(net_diff, pay.as_ref().is_some_and(|p| p.test_net));
             publish(Feed::V2(t), clean, seen);
             let verdict = pay_job(pay.as_ref(), &prev);
             update(|st| {

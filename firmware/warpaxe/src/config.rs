@@ -94,18 +94,15 @@ pub struct Config {
     /// dashboard. Off by default; `hashrateMonitor` is in the API either way.
     #[serde(rename = "showHashCounters")]
     pub show_hash_counters: bool,
-    /// The coin the main pool mines, as its ticker: one of the list
-    /// (BTC, BCH, BSV, XEC, DGB, FIX) or one typed by hand
-    /// (`warpaxe_stratum::coin::normalize`). The unit the web UI writes
-    /// the coinbase amounts in, and what the pool's jobs are checked
-    /// against (docs/26): a block on a job that does not fit it is a
-    /// block on another chain.
+    /// The coin the main pool mines, as its ticker (BTC, BCH, FIX …):
+    /// the unit the web UI writes the coinbase amounts in. With BTC (or
+    /// empty) the pool's work is also checked to be Bitcoin (docs/26,
+    /// `warpaxe_stratum::coin::checks`).
     #[serde(rename = "coinTicker")]
     pub coin_ticker: String,
-    /// The coin the fallback pool mines, as `coin_ticker`; empty: the
-    /// same as the main pool (`warpaxe_stratum::coin::normalize_fallback`,
-    /// also what a config from before v0.1.54 reads as). The check uses
-    /// the coin of the pool in use ([`Config::pool_coin`]).
+    /// The coin the fallback pool mines, as `coin_ticker`; BTC when not
+    /// stored (a config from before v0.1.54, docs/26). The check and the
+    /// unit follow the pool in use ([`Config::pool_coin`]).
     #[serde(rename = "fallbackCoinTicker")]
     pub fallback_coin_ticker: String,
     /// Currency of that price (a key of mempool.space `/api/v1/prices`).
@@ -361,7 +358,7 @@ impl Default for Config {
             show_hash_counters: false,
             price_currency: "EUR".into(),
             coin_ticker: "BTC".into(),
-            fallback_coin_ticker: String::new(),
+            fallback_coin_ticker: "BTC".into(),
             update_check: true,
             frequency: 525,
             core_voltage: 1150,
@@ -458,15 +455,6 @@ pub fn init(part: EspDefaultNvsPartition) -> anyhow::Result<()> {
         log::warn!("config: staticIpv4 too long, cleared (static IPv4 off)");
         cfg.static_ipv4.clear();
     }
-    // The coin onto the list of v0.1.54 (docs/26): `bch`, `eCash`, an
-    // empty field … become their ticker; one typed by hand stays as
-    // "Other". In RAM; stored with the next save.
-    let coin = warpaxe_stratum::coin::normalize(&cfg.coin_ticker);
-    if coin != cfg.coin_ticker {
-        log::info!("config: coinTicker {:?} read as {coin}", cfg.coin_ticker);
-        cfg.coin_ticker = coin;
-    }
-    cfg.fallback_coin_ticker = warpaxe_stratum::coin::normalize_fallback(&cfg.fallback_coin_ticker);
     log::info!(
         "config: hostname={} wifi={:?} pool={}:{}",
         cfg.hostname,
@@ -621,14 +609,17 @@ pub fn raise_best_diff_f(diff: f64) {
 /// count after a downgrade.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Blocks {
-    /// Blocks of the coin set (all of them before v0.1.54).
+    /// Blocks counted (all of them before v0.1.54; since then not those
+    /// on work that is not Bitcoin while BTC is set).
     pub n: u32,
     pub h: u64,
     pub t: u64,
-    /// The coin it was kept under: the ticker set, or for a block on
-    /// another chain that chain's label (`warpaxe_stratum::coin::block_coin`).
+    /// The coin it was kept under: the ticker set, `BTC`, or `not BTC`
+    /// for a block on work that is not Bitcoin
+    /// (`warpaxe_stratum::coin::block_coin`).
     pub coin: String,
-    /// Blocks on another chain than the coin set (docs/26), not in `n`.
+    /// Blocks on work that is not Bitcoin while BTC is set (docs/26),
+    /// not in `n`.
     /// Written only once there is one, so an older firmware's record is
     /// unchanged.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -699,7 +690,7 @@ fn blocks_from(count: Option<&str>, info: Option<&str>) -> Option<Blocks> {
 /// Count a found block and store it with its hash and its parent's
 /// (hex, as explorers show them), pending: two writes. `coin` is what
 /// it is kept under (`warpaxe_stratum::coin::block_coin`); `other` a
-/// block on another chain, counted apart from the coin's. `false`, and
+/// block on work that is not Bitcoin, counted apart. `false`, and
 /// nothing written or counted, for a find that is a block already on
 /// record or a leftover of one (`warpaxe_stratum::block::repeats`): on
 /// a chain at minimum difficulty (testnet4, regtest) every nonce meets
@@ -725,9 +716,9 @@ pub fn record_block(
             has_hash: !b.hash.is_empty(),
             orphaned: b.status == "orphaned",
         });
-        // An other-chain label may stand for several chains (BCH, BSV and
-        // eCash under one), so its height says nothing about the block
-        // before it: such a find is dropped only for a parent seen.
+        // "not BTC" stands for any chain, so its height says nothing
+        // about the block before it: such a find is dropped only for a
+        // parent seen.
         let by_height = if other { None } else { last.as_ref() };
         if block::repeats(by_height, &recent, height, coin, prev) {
             return false;
@@ -1592,7 +1583,7 @@ pub fn set_verified_board(name: &str) -> Result<(), String> {
 
 impl Config {
     /// The coin of the pool in use: the main pool's, or on the fallback
-    /// its own (empty there: the main pool's). docs/26.
+    /// its own. docs/26.
     pub fn pool_coin(&self, on_fallback: bool) -> &str {
         warpaxe_stratum::coin::pool_coin(&self.coin_ticker, &self.fallback_coin_ticker, on_fallback)
     }
@@ -1713,8 +1704,6 @@ pub fn patch(v: &serde_json::Value) -> anyhow::Result<Config> {
         cfg.static_settings()
             .map_err(|e| anyhow::anyhow!(e.text()))?;
     }
-    cfg.coin_ticker = warpaxe_stratum::coin::normalize(&cfg.coin_ticker);
-    cfg.fallback_coin_ticker = warpaxe_stratum::coin::normalize_fallback(&cfg.fallback_coin_ticker);
     if cfg.payout_max_fee > warpaxe_stratum::payout_check::MAX_FEE_LIMIT {
         anyhow::bail!("payoutMaxFee is in tenths of a percent, 0 to 1000");
     }

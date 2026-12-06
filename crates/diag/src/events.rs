@@ -398,26 +398,26 @@ pub mod detail {
         )
     }
 
-    /// A share met the target of a job that is not for the coin set
-    /// (docs/26): a block at this height on another chain, `chain` as
-    /// the job shows it (`BCH/BSV/XEC`, `XEC`, `DGB/QBIT`, `?`). Not
-    /// counted with the coin's blocks.
-    pub fn block_other(height: u64, chain: &str) -> Detail {
+    /// A share met the target of a job that is not Bitcoin while the
+    /// coin is set to BTC (docs/26): a block at this height on another
+    /// chain, `diff` the job's network difficulty as written (`2.10G`).
+    /// Not counted with the Bitcoin blocks.
+    pub fn block_other(height: u64, diff: &str) -> Detail {
         coded(
             "block_other",
-            &[("h", Value::from(height)), ("chain", name(chain))],
+            &[("h", Value::from(height)), ("d", name(diff))],
         )
     }
 
-    /// The pool's jobs stopped fitting the coin set (docs/26): `want`
-    /// the coin set, `got` what the jobs look like.
-    pub fn coin_mismatch(want: &str, got: &str) -> Detail {
-        coded("coin_mismatch", &[("want", name(want)), ("got", name(got))])
+    /// The pool's work stopped being Bitcoin while the coin is set to
+    /// BTC (docs/26): `diff` the job's network difficulty as written.
+    pub fn coin_mismatch(diff: &str) -> Detail {
+        coded("coin_mismatch", &[("d", name(diff))])
     }
 
-    /// The pool's jobs fit the coin set again.
-    pub fn coin_match(want: &str) -> Detail {
-        coded("coin_match", &[("want", name(want))])
+    /// The pool's work is Bitcoin again.
+    pub fn coin_match() -> Detail {
+        coded("coin_match", &[])
     }
 
     /// The pool's next work builds on the block found at this height.
@@ -963,16 +963,15 @@ pub fn english(c: &str, p: &Map<String, Value>) -> Option<String> {
             g("h")
         ),
         "block_other" => format!(
-            "block {} found on another chain ({}): not a block of the configured coin, counted separately",
+            "block {} found on work that is not Bitcoin (network difficulty {}): not a Bitcoin block, counted separately",
             g("h"),
-            g("chain")
+            g("d")
         ),
         "coin_mismatch" => format!(
-            "the pool sends work that is not {} (it looks like {})",
-            g("want"),
-            g("got")
+            "the pool sends work that is not Bitcoin (network difficulty {})",
+            g("d")
         ),
-        "coin_match" => format!("the pool's work fits {} again", g("want")),
+        "coin_match" => "the pool sends Bitcoin work again".into(),
         "pool_fallback" => format!("main pool failed {} times, on the fallback", g("n")),
         "pool_held_cert" => {
             "main pool certificate refused, staying on it because the fallback is unencrypted on a public host".into()
@@ -1404,14 +1403,14 @@ mod tests {
             (detail::cores_back(1, 128), "chip 1: all 128 core groups active again"),
             (detail::block_found(54110, "FIX"), "block 54110 found (FIX)"),
             (
-                detail::block_other(204_400, "DGB/QBIT"),
-                "block 204400 found on another chain (DGB/QBIT): not a block of the configured coin, counted separately",
+                detail::block_other(204_400, "2.10G"),
+                "block 204400 found on work that is not Bitcoin (network difficulty 2.10G): not a Bitcoin block, counted separately",
             ),
             (
-                detail::coin_mismatch("BTC", "BCH/BSV/XEC"),
-                "the pool sends work that is not BTC (it looks like BCH/BSV/XEC)",
+                detail::coin_mismatch("535.0G"),
+                "the pool sends work that is not Bitcoin (network difficulty 535.0G)",
             ),
-            (detail::coin_match("BTC"), "the pool's work fits BTC again"),
+            (detail::coin_match(), "the pool sends Bitcoin work again"),
             (
                 detail::block_confirmed(54110),
                 "block 54110 confirmed: the pool's next work builds on it",

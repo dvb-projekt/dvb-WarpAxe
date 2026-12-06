@@ -232,7 +232,7 @@ pub fn system_info() -> serde_json::Value {
         "stratumLinesTooLong": st.lines_too_long,
         "coinbaseValueTotalSatoshis": st.coinbase_total_sat, "coinbaseValueUserSatoshis": st.coinbase_user_sat,
         "coinbaseOwnAddress": st.coinbase_own_address, "coinbaseBitcoin": st.coinbase_bitcoin, "coinTicker": cfg.coin_ticker, "fallbackCoinTicker": cfg.fallback_coin_ticker, "coinActive": cfg.pool_coin(st.using_fallback),
-        "coinSeen": st.coin_seen, "coinSeenLabel": st.coin_seen_label, "coinCheck": st.coin_check,
+        "coinSeen": st.coin_seen, "coinCheck": st.coin_check,
         "blockFound": m.blocks_found, "blocksFoundTotal": blocks.n, "otherChainBlocksTotal": blocks.o, "otherChainFound": m.other_chain_found, "lastBlock": (blocks.n > 0 || blocks.o > 0).then(|| serde_json::json!({"height": blocks.h, "time": blocks.t, "coin": blocks.coin, "otherChain": blocks.other, "hash": (!blocks.hash.is_empty()).then_some(&blocks.hash), "status": (!blocks.status.is_empty()).then_some(&blocks.status)})), "updateAvailable": crate::update::state().available, "updateCheck": cfg.update_check, "timezone": cfg.timezone, "btcPrice": cfg.btc_price, "showHashCounters": cfg.show_hash_counters, "priceCurrency": cfg.price_currency, "displayLanguage": cfg.display_language,
         // The display's choosable parts, as they take effect (the
         // config's empty lists resolved to the board's defaults), and
@@ -866,28 +866,17 @@ fn pool_refuse(v: &mut serde_json::Value) -> Option<String> {
             }
         }
     }
-    if let Some(c) = v.get("coinTicker").cloned() {
-        match c.as_str().map(normalize_ticker) {
-            Some(Some(t)) => {
-                if let Some(o) = v.as_object_mut() {
-                    o.insert("coinTicker".into(), serde_json::Value::String(t));
+    // The fallback pool's coin is checked as the main pool's (docs/26).
+    for k in ["coinTicker", "fallbackCoinTicker"] {
+        if let Some(c) = v.get(k).cloned() {
+            match c.as_str().map(normalize_ticker) {
+                Some(Some(t)) => {
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert(k.into(), serde_json::Value::String(t));
+                    }
                 }
+                _ => return Some(format!("{k}: 1 to 8 letters or digits")),
             }
-            _ => return Some("coinTicker: 1 to 12 letters or digits".into()),
-        }
-    }
-    // Empty: the same coin as the main pool.
-    if let Some(c) = v.get("fallbackCoinTicker").cloned() {
-        let t = match c.as_str() {
-            Some(t) if t.trim().is_empty() => String::new(),
-            Some(t) => match normalize_ticker(t) {
-                Some(t) => t,
-                None => return Some(FALLBACK_COIN_ERR.into()),
-            },
-            None => return Some(FALLBACK_COIN_ERR.into()),
-        };
-        if let Some(o) = v.as_object_mut() {
-            o.insert("fallbackCoinTicker".into(), serde_json::Value::String(t));
         }
     }
     for k in ["stratumV2ChannelType", "fallbackStratumV2ChannelType"] {
@@ -920,24 +909,14 @@ fn pool_refuse(v: &mut serde_json::Value) -> Option<String> {
     None
 }
 
-const FALLBACK_COIN_ERR: &str =
-    "fallbackCoinTicker: empty (as the main pool) or 1 to 12 letters or digits";
-
-/// A coin ticker as stored (`warpaxe_stratum::coin::normalize`): a
-/// listed coin under its ticker, or 1 to 12 letters or digits in upper
-/// case; empty means the default, BTC.
+/// A coin ticker as the web UI shows it: upper case, 1–8 letters or
+/// digits; empty means the default, BTC.
 fn normalize_ticker(t: &str) -> Option<String> {
-    use warpaxe_stratum::coin;
-    // Names such as "Bitcoin Cash" map onto the list (docs/26); a
-    // hand-typed ticker ("Other") is 1 to 12 letters or digits.
-    let t = t.trim();
-    if t.chars().count() > coin::MAX_TICKER * 2 {
-        return None;
+    let t = t.trim().to_ascii_uppercase();
+    if t.is_empty() {
+        return Some("BTC".into());
     }
-    let n = coin::normalize(t);
-    let listed = coin::Coin::of(&n) != coin::Coin::Other;
-    let typed = t.chars().count() <= coin::MAX_TICKER;
-    (listed || (typed && n.chars().all(|c| c.is_ascii_alphanumeric()))).then_some(n)
+    (t.len() <= 8 && t.chars().all(|c| c.is_ascii_alphanumeric())).then_some(t)
 }
 
 /// WarpAxe's own state document.

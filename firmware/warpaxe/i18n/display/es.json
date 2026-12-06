@@ -109,5 +109,6 @@
  "OTHER CHAIN": "OTRA CADENA",
  "not Bitcoin": "no es Bitcoin",
  "Not counted as a block": "No se cuenta como bloque",
- "Coin · pool sends": "Moneda · el pool envía"
+ "Pool sends": "El pool envía",
+ "no Bitcoin work": "sin trabajo Bitcoin"
 }

@@ -60,9 +60,10 @@ pub fn best_diff(diff: f64) {
 }
 
 /// A block found and counted (`miner::block_found`): its height, the
-/// hash's difficulty and the coin; `other` a block on another chain
-/// (docs/26), with that chain's label as the coin.
-pub fn block(height: u64, diff: f64, coin: String, other: bool) {
+/// hash's difficulty and the coin; `other` a block on work that is not
+/// Bitcoin while BTC is set (docs/26), with that job's network
+/// difficulty.
+pub fn block(height: u64, diff: f64, coin: String, other: Option<f64>) {
     push(Alert::Block {
         height,
         diff,

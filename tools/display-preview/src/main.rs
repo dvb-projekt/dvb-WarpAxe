@@ -26,7 +26,7 @@ fn stress() -> bool {
     std::env::var("PREVIEW_STRESS").is_ok()
 }
 
-/// PREVIEW_COIN=mismatch: the coin check sees another chain's work.
+/// PREVIEW_COIN=mismatch: the coin check sees work that is not Bitcoin.
 fn coin_mismatch() -> bool {
     std::env::var("PREVIEW_COIN").is_ok_and(|v| v == "mismatch")
 }
@@ -245,8 +245,6 @@ mod config {
         pub night_brightness: u8,
         pub clock_format: String,
         pub timezone: String,
-        pub coin_ticker: String,
-        pub fallback_coin_ticker: String,
     }
     /// A comma-separated list from the environment, empty when unset.
     fn list(var: &str) -> Vec<String> {
@@ -281,8 +279,6 @@ mod config {
             clock_format: std::env::var("PREVIEW_CLOCK").unwrap_or_else(|_| "auto".into()),
             timezone: std::env::var("PREVIEW_TZ")
                 .unwrap_or_else(|_| "CET-1CEST,M3.5.0,M10.5.0/3".into()),
-            coin_ticker: "BTC".into(),
-            fallback_coin_ticker: String::new(),
             pid_target_temp: 58,
             overheat_temp: 70,
             flipscreen: false,
@@ -455,7 +451,7 @@ mod miner {
         pub frequency_hz: u32,
         pub best_session_diff: u64,
         pub last_block: Option<(u64, u64)>,
-        pub last_block_other: Option<&'static str>,
+        pub last_block_other: bool,
         pub clock_step: Option<u8>,
         pub chips: u32,
     }
@@ -479,7 +475,7 @@ mod miner {
             },
             best_session_diff: 42_900_000,
             last_block: None,
-            last_block_other: None,
+            last_block_other: false,
             clock_step: None,
             chips: crate::board::profile().asic_count.into(),
         }
@@ -542,7 +538,6 @@ mod stratum {
         pub network_difficulty: f64,
         pub scriptsig: String,
         pub sv2: bool,
-        pub coin_seen_label: &'static str,
         pub coin_check: &'static str,
     }
     pub fn state() -> StratumState {
@@ -568,9 +563,8 @@ mod stratum {
             network_difficulty: 132.76e12,
             scriptsig: "dvbprojekt-WarpPool".into(),
             sv2: !crate::board::gamma(),
-            // PREVIEW_COIN=mismatch: the pool sends Bitcoin Cash-line work
-            // while BTC is set (docs/26).
-            coin_seen_label: if crate::coin_mismatch() { "BCH/BSV/XEC" } else { "BTC" },
+            // PREVIEW_COIN=mismatch: the pool sends work that is not
+            // Bitcoin while BTC is set (docs/26).
             coin_check: if crate::coin_mismatch() { "mismatch" } else { "match" },
         }
     }

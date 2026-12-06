@@ -36,8 +36,10 @@ pub struct Payout {
     /// That address is a Bitcoin one (mainnet, testnet, signet, regtest),
     /// so the amounts are in BTC.
     pub bitcoin: bool,
-    /// What the outputs tell about the chain ([`crate::coin::Marks`]).
-    pub marks: crate::coin::Marks,
+    /// An output pays the miner's own address on a Bitcoin test network
+    /// (testnet, signet, regtest): the work is Bitcoin, whatever its
+    /// difficulty ([`crate::coin::Classifier::job`]).
+    pub test_net: bool,
 }
 
 fn varint(b: &[u8], at: &mut usize) -> Option<u64> {
@@ -189,9 +191,7 @@ pub fn payout(head: &[u8], extranonce_len: usize, tail: &[u8], user: &str) -> Op
         bitcoin: wallet.as_ref().is_none_or(|w| w.bitcoin().is_some()),
         ..Payout::default()
     };
-    p.marks.read = true;
     for (value, script) in raw {
-        p.marks.see(script);
         // The pool sends these numbers: more than all bitcoin there will
         // ever be is not a coinbase.
         p.total = p.total.checked_add(value).filter(|&t| t <= MAX_SAT)?;
@@ -205,7 +205,7 @@ pub fn payout(head: &[u8], extranonce_len: usize, tail: &[u8], user: &str) -> Op
         };
         p.outputs.push(Output { value, address });
     }
-    p.marks.test_net = p.user > 0 && wallet.as_ref().and_then(Wallet::bitcoin) == Some(false);
+    p.test_net = p.user > 0 && wallet.as_ref().and_then(Wallet::bitcoin) == Some(false);
     Some(p)
 }
 
@@ -748,7 +748,6 @@ mod tests {
         assert_eq!(p.total, 312_500_000);
         assert_eq!(p.user, 312_500_000);
         assert!(p.outputs[1].address.starts_with("OP_RETURN aa21a9ed"));
-        assert!(p.marks.read && p.marks.witness && !p.marks.ecash_fund);
     }
 
     #[test]
@@ -844,18 +843,15 @@ mod tests {
         // testnet / signet P2PKH ("m…"/"n…") paid: Bitcoin test work.
         let tn = base58check(0x6f, &hash);
         let p = payout(&head, 8, &tail, &format!("{tn}.rig")).unwrap();
-        assert!(p.user > 0 && p.marks.test_net);
+        assert!(p.user > 0 && p.test_net);
         // Mainnet paid, a DigiByte address paid, or a test address not
         // paid: no mark.
         for user in [base58check(0x00, &hash), base58check(0x1e, &hash)] {
-            assert!(
-                !payout(&head, 8, &tail, &user).unwrap().marks.test_net,
-                "{user}"
-            );
+            assert!(!payout(&head, 8, &tail, &user).unwrap().test_net, "{user}");
         }
         let other: [u8; 20] = [0x33; 20];
         let p = payout(&head, 8, &tail, &base58check(0x6f, &other)).unwrap();
-        assert!(p.user == 0 && !p.marks.test_net);
+        assert!(p.user == 0 && !p.test_net);
     }
 
     #[test]

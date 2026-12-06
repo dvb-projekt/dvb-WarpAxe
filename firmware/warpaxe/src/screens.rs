@@ -34,9 +34,9 @@ const BLOCK_SHOW_S: u64 = 600;
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Event {
     Ota(Option<u8>),
-    /// A block at this height; on another chain than the coin set
-    /// (docs/26) with that chain's label.
-    Block(u64, Option<&'static str>),
+    /// A block at this height; `true` on work that is not Bitcoin while
+    /// BTC is set (docs/26).
+    Block(u64, bool),
     Overheat,
     /// The chips are off: switched off by hand, or (`no_pool`) because
     /// no pool answers.
@@ -379,11 +379,8 @@ impl Ui {
         if let Some((ev, until)) = display::DEMO.lock().unwrap().clone() {
             if now < until {
                 return Some(match ev.as_str() {
-                    "block" => Event::Block(stratum::state().block_height.max(1), None),
-                    "otherblock" => Event::Block(
-                        stratum::state().block_height.max(1),
-                        Some(warpaxe_stratum::coin::Seen::Cash.label()),
-                    ),
+                    "block" => Event::Block(stratum::state().block_height.max(1), false),
+                    "otherblock" => Event::Block(stratum::state().block_height.max(1), true),
                     "overheat" => Event::Overheat,
                     "off" => Event::ChipsOff { no_pool: false },
                     "nopool" => Event::ChipsOff { no_pool: true },
@@ -469,12 +466,12 @@ impl Ui {
         }
         let t = self.event_t0.elapsed().as_secs_f32();
         let next = match self.event {
-            Some(Event::Block(h, None)) => {
+            Some(Event::Block(h, false)) => {
                 self.block_found(&mut l.canvas(), h, t);
                 Duration::from_millis(40)
             }
-            Some(Event::Block(h, Some(chain))) => {
-                other_block(&mut l.canvas(), h, chain, t);
+            Some(Event::Block(h, true)) => {
+                other_block(&mut l.canvas(), h, t);
                 Duration::from_millis(40)
             }
             Some(ev) => {
@@ -503,8 +500,8 @@ impl Ui {
                     "clock" => clock_page(&mut c, pos, n),
                     _ => cockpit(&mut c, pos, n),
                 }
-                // The pool's work does not fit the coin set (docs/26):
-                // an amber bar along the bottom of every page.
+                // The coin is BTC and the pool's work is not Bitcoin
+                // (docs/26): an amber bar along the bottom of every page.
                 if stratum::state().coin_check == "mismatch" {
                     c.rect(0, H - 3, W, 3, gfx::WARN, 255);
                 }
@@ -1874,16 +1871,7 @@ fn pool(c: &mut Canvas, pos: usize, total: usize) {
     } else {
         &cfg.stratum_user
     };
-    let ww = c.text(&MONO9, 12, 62, gfx::MUTE, &short_worker(user), Align::Left);
-    // The pool's tag beside the worker, as much as fits.
-    if !st.scriptsig.is_empty() {
-        let room = 308 - (12 + ww + 12);
-        let mut tag: String = st.scriptsig.clone();
-        while !tag.is_empty() && MONO9.width(&tag) > room {
-            tag.pop();
-        }
-        c.text(&MONO9, 308, 62, gfx::DIM, &tag, Align::Right);
-    }
+    c.text(&MONO9, 12, 62, gfx::MUTE, &short_worker(user), Align::Left);
     kv(
         c,
         "Shares",
@@ -1936,33 +1924,33 @@ fn pool(c: &mut Canvas, pos: usize, total: usize) {
         12,
         308,
     );
-    // The coin set against what the pool's work looks like (docs/26):
-    // amber when they do not fit, grey when it cannot be told.
-    let got = match st.coin_seen_label {
-        "" => "–",
-        "?" => l("not Bitcoin", "kein Bitcoin"),
-        x => x,
-    };
-    kv(
-        c,
-        l("Coin · pool sends", "Coin · Pool schickt"),
-        &format!(
-            "{} · {got}",
-            warpaxe_stratum::coin::pool_coin(
-                &cfg.coin_ticker,
-                &cfg.fallback_coin_ticker,
-                st.using_fallback
-            )
-        ),
-        132,
-        match st.coin_check {
-            "mismatch" => gfx::WARN,
-            "match" => gfx::FG,
-            _ => gfx::MUTE,
-        },
-        12,
-        308,
-    );
+    // While the coin is BTC and the pool's work is not Bitcoin
+    // (docs/26), that in amber in place of the pool's tag.
+    if st.coin_check == "mismatch" {
+        kv(
+            c,
+            l("Pool sends", "Pool schickt"),
+            l("no Bitcoin work", "keine Bitcoin-Arbeit"),
+            132,
+            gfx::WARN,
+            12,
+            308,
+        );
+    } else {
+        kv(
+            c,
+            "Scriptsig",
+            &if st.scriptsig.is_empty() {
+                "–".into()
+            } else {
+                st.scriptsig.clone()
+            },
+            132,
+            gfx::MUTE,
+            12,
+            308,
+        );
+    }
     c.rect(12, 142, 298, 1, gfx::WHITE, 16);
     let ip = n.ip().unwrap_or_else(|| "–".into());
     c.text(&MONO9, 12, 160, gfx::FG, &ip, Align::Left);
@@ -2526,10 +2514,11 @@ fn btc_mark(c: &mut Canvas, cx: f32, cy: f32, r: f32, turn: f32) {
     }
 }
 
-/// A block on another chain (docs/26), instead of the warp jump: the ₿
+/// A block on work that is not Bitcoin (docs/26), instead of the warp
+/// jump: the ₿
 /// is struck through in red, wobbles briefly and stays struck; the news
 /// beside it, neutral, with a red "not Bitcoin".
-fn other_block(c: &mut Canvas, height: u64, chain: &str, t: f32) {
+fn other_block(c: &mut Canvas, height: u64, t: f32) {
     c.fill(gfx::VOID);
     let (cx, cy, r) = (66.0, 76.0, 38.0);
     // A short wobble once the strike is through: ±0.18 rad, dying out.
@@ -2575,12 +2564,7 @@ fn other_block(c: &mut Canvas, height: u64, chain: &str, t: f32) {
         c.rect(x, y, w, h, gfx::ERR, (a * 200.0) as u8);
     }
     c.text(&LABEL11, tx + 8, 85, col(gfx::ERR), chip, Align::Left);
-    let chain = if chain == "?" { "–" } else { chain };
-    let sub = format!(
-        "{} {} · {chain}",
-        l("Block", "Block"),
-        num(height as f64, 0)
-    );
+    let sub = format!("{} {}", l("Block", "Block"), num(height as f64, 0));
     let sf: &gfx::font::Font = if VAL12.width(&sub) <= room {
         &VAL12
     } else {
@@ -2616,9 +2600,9 @@ const OLED_BTC: [&str; 15] = [
     "..#..#.....",
 ];
 
-/// A block on another chain (docs/26): the ₿ on the left, struck
+/// A block on work that is not Bitcoin (docs/26): the ₿ on the left, struck
 /// through pixel by pixel, a wobble of ±2 px, and three short lines.
-fn oled_other_block(o: &mut Oled, height: u64, chain: &str, t: f32) {
+fn oled_other_block(o: &mut Oled, height: u64, t: f32) {
     let dx = if (1.3..2.5).contains(&t) {
         (2.0 * ((t - 1.3) * std::f32::consts::TAU * 2.5).sin()).round() as i32
     } else {
@@ -2648,24 +2632,16 @@ fn oled_other_block(o: &mut Oled, height: u64, chain: &str, t: f32) {
         o.pixel(x, y, true);
         o.pixel(x + 1, y, true);
     }
-    let chain = match chain {
-        "?" => oled_str(l("not Bitcoin", "kein Bitcoin")),
-        c => c.to_string(),
-    };
     oled_text(o, 33, 1, &oled_str(l("OTHER CHAIN", "ANDERE CHAIN")));
     oled_text(o, 33, 12, &format!("BLOCK {height}"));
-    let chain: String = chain.chars().take(15).collect();
-    oled_text(o, 33, 23, &chain);
+    let not: String = oled_str(l("not Bitcoin", "kein Bitcoin")).chars().take(15).collect();
+    oled_text(o, 33, 23, &not);
 }
 
-/// The OLED's short word on the coin check (docs/26): `POOL BCH/BSV/XEC`
-/// while the pool's work does not fit the coin set (the 5×7 font has no
-/// `!` or `?`).
+/// The OLED's short word on the coin check (docs/26): `POOL NOT BTC`
+/// while the coin is BTC and the pool's work is not Bitcoin.
 fn oled_coin_line(st: &stratum::StratumState) -> Option<String> {
-    (st.coin_check == "mismatch").then(|| match st.coin_seen_label {
-        "?" | "" => "POOL NOT BTC".to_string(),
-        x => format!("POOL {x}"),
-    })
+    (st.coin_check == "mismatch").then(|| "POOL NOT BTC".to_string())
 }
 
 fn oled_text(o: &mut Oled, x: i32, y: i32, s: &str) {
@@ -2774,8 +2750,8 @@ fn oled_slide(o: &mut Oled, name: &str) {
 fn oled_event(o: &mut Oled, ev: Event, t: f32, rng: &mut u32) {
     let blink = (t * 2.0) as i32 % 2 == 0;
     match ev {
-        Event::Block(h, Some(chain)) => oled_other_block(o, h, chain, t),
-        Event::Block(h, None) => {
+        Event::Block(h, true) => oled_other_block(o, h, t),
+        Event::Block(h, false) => {
             // 1-bit warp: dots flying out of the centre.
             for _ in 0..40 {
                 *rng ^= *rng << 13;

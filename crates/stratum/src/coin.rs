@@ -1,222 +1,61 @@
-//! Which chain a job is for, and whether that is the coin the miner is
-//! set to (docs/26).
+//! Whether a job is Bitcoin work, for a pool whose coin is set to BTC
+//! (docs/26).
 //!
 //! Stratum says nothing about the chain a job belongs to, and a pool
 //! may hand out work of another SHA-256 chain on a Bitcoin connection
 //! (Braiins: Qbit and BCH jobs from its hashrate market, ESP-Miner#1688).
 //! A share that meets such a job's low target is a block there, not on
-//! Bitcoin. What the job itself tells, offline and for every job:
+//! Bitcoin. The check runs only while the coin of the pool in use is
+//! BTC ([`checks`]); any other ticker is only the unit of the amounts,
+//! as before v0.1.54.
 //!
-//! - its difficulty: Bitcoin's is about 145 T (Dec 2026), BCH's about
-//!   1/270 of it, BSV, eCash, Qbit, DigiByte and FixedCoin far below.
-//!   A job at or above [`BTC_FLOOR`], and not below a quarter of the
-//!   highest difficulty seen on the connection (mutatrum's rule: a real
-//!   retarget never drops by more than three quarters), is Bitcoin;
-//!   anything else is not;
-//! - for a job that is not Bitcoin, its coinbase narrows down the
-//!   family: a segwit witness commitment (`OP_RETURN aa21a9ed…`) is a
-//!   segwit chain (DigiByte, Qbit, a test network), none is one of the
-//!   Bitcoin Cash line (BCH, BSV, eCash), and eCash's consensus-enforced
-//!   miner-fund output names eCash itself. The commitment alone proves
-//!   nothing: Qbit carries one, and a Bitcoin job for an empty block
-//!   may lack it.
-//!
-//! BCH and BSV cannot be told apart from a job; that needs a look at an
-//! explorer (docs/26, not built).
+//! What the job itself tells, offline and for every job, is its
+//! difficulty: Bitcoin's is about 145 T (Dec 2026), BCH's about 1/270
+//! of it, BSV, eCash, Qbit, DigiByte and FixedCoin far below. A job at
+//! or above [`BTC_FLOOR`], and not below a quarter of the highest
+//! difficulty seen on the connection (mutatrum's rule: a real retarget
+//! never drops by more than three quarters), is Bitcoin; anything else
+//! is not. A job on a Bitcoin test network that pays the miner's own
+//! test address is Bitcoin whatever its difficulty. Which other chain
+//! a job is for is not told: no service on the internet is asked.
 
 /// The lowest difficulty taken for Bitcoin: 10 T. Bitcoin passed it in
 /// 2019; BCH, the largest of the others, is at about 0.5 T.
 pub const BTC_FLOOR: f64 = 10e12;
 
-/// A coin the setting offers, or `Other` for a ticker typed by hand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Coin {
-    /// Bitcoin.
-    Btc,
-    /// Bitcoin Cash.
-    Bch,
-    /// Bitcoin SV.
-    Bsv,
-    /// eCash.
-    Xec,
-    /// DigiByte (its SHA-256 algorithm).
-    Dgb,
-    /// FixedCoin.
-    Fix,
-    /// A ticker the firmware does not know: not checked.
-    Other,
-}
+/// Above this a job's difficulty is not believed (Bitcoin is near 1.5e14
+/// in late 2026): one bogus nbits from a pool must not lift the highest
+/// difficulty seen so far that every real Bitcoin job after it falls
+/// below the quarter rule.
+pub const MAX_DIFFICULTY: f64 = 1e18;
 
-/// What a coin's jobs look like.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Family {
-    /// Bitcoin's difficulty.
-    Bitcoin,
-    /// Low difficulty, no witness commitment.
-    Cash,
-    /// Low difficulty with a witness commitment.
-    Segwit,
-    /// Low difficulty, either coinbase (FixedCoin: the commitment
-    /// depends on the pool).
-    AnyAlt,
-}
-
-impl Coin {
-    /// The coins of the select list, in its order.
-    pub const LISTED: [Coin; 6] = [
-        Coin::Btc,
-        Coin::Bch,
-        Coin::Bsv,
-        Coin::Xec,
-        Coin::Dgb,
-        Coin::Fix,
-    ];
-
-    /// The stored ticker; `None` for [`Coin::Other`].
-    pub const fn ticker(self) -> Option<&'static str> {
-        Some(match self {
-            Coin::Btc => "BTC",
-            Coin::Bch => "BCH",
-            Coin::Bsv => "BSV",
-            Coin::Xec => "XEC",
-            Coin::Dgb => "DGB",
-            Coin::Fix => "FIX",
-            Coin::Other => return None,
-        })
-    }
-
-    /// The coin a ticker names (as [`normalize`] leaves it, or as typed).
-    pub fn of(ticker: &str) -> Coin {
-        let t = normalize(ticker);
-        Coin::LISTED
-            .into_iter()
-            .find(|c| c.ticker() == Some(t.as_str()))
-            .unwrap_or(Coin::Other)
-    }
-
-    fn family(self) -> Option<Family> {
-        Some(match self {
-            Coin::Btc => Family::Bitcoin,
-            Coin::Bch | Coin::Bsv | Coin::Xec => Family::Cash,
-            Coin::Dgb => Family::Segwit,
-            // Segwit from block 0, but whether its coinbase carries the
-            // commitment depends on the pool: Mining-Dutch (about half
-            // its blocks, Dec 2026) leaves it out of blocks without a
-            // witness transaction, ckpool-based pools put it in. Its
-            // jobs read as `cash` or `segwit`, so FIX fits both (docs/26).
-            Coin::Fix => Family::AnyAlt,
-            Coin::Other => return None,
-        })
-    }
-}
-
-/// Longest ticker kept from a hand-typed one.
-pub const MAX_TICKER: usize = 12;
-
-/// The ticker as stored from now on: the known coins under their
-/// ticker (names and old tickers mapped: `XBT`, `BCHN`, `BCHA`,
-/// `ECASH`, `DIGIBYTE` …), empty as `BTC`, anything else trimmed,
-/// upper case, at most [`MAX_TICKER`] characters ("Other" in the web
-/// UI). Applied when the config is read and patched, so the entries
-/// stored before v0.1.54 move once and a profile's coin follows.
-pub fn normalize(ticker: &str) -> String {
-    let up: String = ticker
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_TICKER * 2)
-        .collect::<String>()
-        .to_uppercase();
-    let squeezed: String = up.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    let known = match squeezed.as_str() {
-        "" | "BTC" | "XBT" | "BITCOIN" => Some("BTC"),
-        "BCH" | "BCHN" | "BCC" | "BITCOINCASH" => Some("BCH"),
-        "BSV" | "BCHSV" | "BITCOINSV" => Some("BSV"),
-        "XEC" | "ECASH" | "BCHA" => Some("XEC"),
-        "DGB" | "DIGIBYTE" | "DGBSHA" | "DGBSHA256" => Some("DGB"),
-        "FIX" | "FIXEDCOIN" => Some("FIX"),
-        _ => None,
-    };
-    match known {
-        Some(k) => k.into(),
-        None => up.trim().chars().take(MAX_TICKER).collect(),
-    }
-}
-
-/// The fallback pool's coin as stored: empty means "the same as the
-/// main pool" (what a config from before v0.1.54 has, and the safer
-/// reading: both pools on one coin is the common setup, and a block on
-/// Bitcoin work is a Bitcoin block whatever is set); anything else as
-/// [`normalize`].
-pub fn normalize_fallback(ticker: &str) -> String {
-    if !ticker.chars().any(char::is_alphanumeric) {
-        String::new()
-    } else {
-        normalize(ticker)
-    }
+/// The pool's work is checked: the ticker is BTC (trimmed, any case) or
+/// empty, which has always meant BTC.
+pub fn checks(ticker: &str) -> bool {
+    let t = ticker.trim();
+    t.is_empty() || t.eq_ignore_ascii_case("BTC")
 }
 
 /// The coin of the pool in use: the main pool's `main`, or on the
-/// fallback pool its own `fallback` (empty: the main pool's).
+/// fallback pool its own `fallback`.
 pub fn pool_coin<'a>(main: &'a str, fallback: &'a str, on_fallback: bool) -> &'a str {
-    if on_fallback && !fallback.is_empty() {
+    if on_fallback {
         fallback
     } else {
         main
     }
 }
 
-/// What a job's coinbase carries that [`classify`] reads.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Marks {
-    /// The coinbase could be read.
-    pub read: bool,
-    /// An output is a segwit witness commitment.
-    pub witness: bool,
-    /// An output pays eCash's miner fund.
-    pub ecash_fund: bool,
-    /// An output pays the miner's own address on a Bitcoin test network
-    /// (testnet, signet, regtest): the work is Bitcoin, whatever its
-    /// difficulty.
-    pub test_net: bool,
-}
-
-/// eCash's miner fund (P2SH, consensus since 2020; the output every
-/// eCash coinbase of late 2026 pays about 32 % to).
-const ECASH_FUND: [u8; 23] = [
-    0xa9, 0x14, 0xd3, 0x7c, 0x4c, 0x80, 0x9f, 0xe9, 0x84, 0x0e, 0x7b, 0xfa, 0x77, 0xb8, 0x6b, 0xd4,
-    0x71, 0x63, 0xf6, 0xfb, 0x6c, 0x60, 0x87,
-];
-
-impl Marks {
-    /// Note one output script.
-    pub fn see(&mut self, script: &[u8]) {
-        if script.len() >= 38 && script[..6] == [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed] {
-            self.witness = true;
-        }
-        if script == ECASH_FUND {
-            self.ecash_fund = true;
-        }
-    }
-}
-
-/// What a job is for, as far as the job tells.
+/// What a job is, as far as its difficulty tells.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Seen {
-    /// No job yet, or no readable difficulty.
+    /// No job yet, or no believable difficulty.
     #[default]
     Unknown,
-    /// Bitcoin's difficulty.
+    /// Bitcoin work.
     Bitcoin,
-    /// Not Bitcoin; the coinbase was not readable.
+    /// Not Bitcoin work.
     NotBitcoin,
-    /// Not Bitcoin, no witness commitment: BCH, BSV or eCash.
-    Cash,
-    /// Not Bitcoin, with eCash's miner fund.
-    Ecash,
-    /// Not Bitcoin, with a witness commitment: DigiByte, Qbit, a test
-    /// network.
-    Segwit,
 }
 
 impl Seen {
@@ -225,44 +64,21 @@ impl Seen {
         match self {
             Seen::Unknown => "",
             Seen::Bitcoin => "btc",
-            Seen::NotBitcoin => "other",
-            Seen::Cash => "cash",
-            Seen::Ecash => "xec",
-            Seen::Segwit => "segwit",
+            Seen::NotBitcoin => "notbtc",
         }
     }
+}
 
-    /// From [`Seen::word`].
-    pub fn parse(s: &str) -> Seen {
-        match s {
-            "btc" => Seen::Bitcoin,
-            "other" => Seen::NotBitcoin,
-            "cash" => Seen::Cash,
-            "xec" => Seen::Ecash,
-            "segwit" => Seen::Segwit,
-            _ => Seen::Unknown,
-        }
-    }
-
-    /// The chain as the event log, Discord and the displays name it:
-    /// a ticker or the tickers it may be; empty when unknown.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Seen::Unknown => "",
-            Seen::Bitcoin => "BTC",
-            Seen::NotBitcoin => "?",
-            Seen::Cash => "BCH/BSV/XEC",
-            Seen::Ecash => "XEC",
-            Seen::Segwit => "DGB/QBIT",
-        }
-    }
-
-    /// Not Bitcoin, whatever it is.
-    pub const fn not_bitcoin(self) -> bool {
-        matches!(
-            self,
-            Seen::NotBitcoin | Seen::Cash | Seen::Ecash | Seen::Segwit
-        )
+/// The class of a job that is not on record (an earlier session's): by
+/// its difficulty alone, without the quarter rule or the test-network
+/// mark.
+pub fn by_difficulty(difficulty: f64) -> Seen {
+    if !(difficulty.is_finite() && difficulty > 0.0 && difficulty <= MAX_DIFFICULTY) {
+        Seen::Unknown
+    } else if difficulty >= BTC_FLOOR {
+        Seen::Bitcoin
+    } else {
+        Seen::NotBitcoin
     }
 }
 
@@ -273,12 +89,6 @@ pub struct Classifier {
     highest: f64,
 }
 
-/// Above this a job's difficulty is not believed (Bitcoin is near 1.5e14
-/// in late 2026): one bogus nbits from a pool must not lift the highest
-/// difficulty seen so far that every real Bitcoin job after it falls
-/// below the quarter rule.
-pub const MAX_DIFFICULTY: f64 = 1e18;
-
 impl Classifier {
     /// For a new connection.
     pub const fn new() -> Self {
@@ -286,26 +96,20 @@ impl Classifier {
     }
 
     /// The class of a job of network difficulty `difficulty` (from its
-    /// nbits) with these coinbase marks.
-    pub fn job(&mut self, difficulty: f64, marks: Marks) -> Seen {
-        if !(difficulty.is_finite() && difficulty > 0.0 && difficulty <= MAX_DIFFICULTY) {
+    /// nbits); `test_net` its coinbase pays the miner's own address on
+    /// a Bitcoin test network (testnet, signet, regtest).
+    pub fn job(&mut self, difficulty: f64, test_net: bool) -> Seen {
+        if by_difficulty(difficulty) == Seen::Unknown {
             return Seen::Unknown;
         }
-        if marks.test_net {
+        if test_net {
             return Seen::Bitcoin;
         }
         self.highest = self.highest.max(difficulty);
         if difficulty >= BTC_FLOOR && difficulty * 4.0 >= self.highest {
-            return Seen::Bitcoin;
-        }
-        if !marks.read {
-            Seen::NotBitcoin
-        } else if marks.ecash_fund {
-            Seen::Ecash
-        } else if marks.witness {
-            Seen::Segwit
+            Seen::Bitcoin
         } else {
-            Seen::Cash
+            Seen::NotBitcoin
         }
     }
 }
@@ -313,13 +117,13 @@ impl Classifier {
 /// The setting against what the pool sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Check {
-    /// A ticker typed by hand: nothing to compare with.
+    /// The coin is not BTC: not checked.
     Unchecked,
-    /// The job does not say enough (no job yet, the family not readable).
+    /// No job yet, or no believable difficulty.
     Unknown,
-    /// The jobs fit the coin set.
+    /// Bitcoin work.
     Match,
-    /// They do not.
+    /// Not Bitcoin work while BTC is set.
     Mismatch,
 }
 
@@ -335,54 +139,37 @@ impl Check {
     }
 }
 
-/// Whether jobs of class `seen` fit the coin `expected`.
-pub fn check(expected: Coin, seen: Seen) -> Check {
-    let Some(family) = expected.family() else {
+/// The check of a job of class `seen` for a pool whose coin is `ticker`.
+pub fn check(ticker: &str, seen: Seen) -> Check {
+    if !checks(ticker) {
         return Check::Unchecked;
-    };
-    let fits = match (family, seen) {
-        (_, Seen::Unknown) => return Check::Unknown,
-        (Family::Bitcoin, s) => s == Seen::Bitcoin,
-        (_, Seen::Bitcoin) => false,
-        // Not Bitcoin, family unreadable: fits any other coin as far as
-        // can be told.
-        (_, Seen::NotBitcoin) => return Check::Unknown,
-        (Family::AnyAlt, _) => true,
-        (Family::Cash, Seen::Cash) => true,
-        // The miner fund names eCash; a coinbase without it may still be
-        // eCash (the fund can move), so XEC fits the whole Cash family.
-        (Family::Cash, Seen::Ecash) => expected == Coin::Xec,
-        (Family::Segwit, s) => s == Seen::Segwit,
-        _ => false,
-    };
-    if fits {
-        Check::Match
-    } else {
-        Check::Mismatch
+    }
+    match seen {
+        Seen::Unknown => Check::Unknown,
+        Seen::Bitcoin => Check::Match,
+        Seen::NotBitcoin => Check::Mismatch,
     }
 }
 
-/// A block on a job of class `seen` is on another chain than the coin
-/// set: the job is not Bitcoin and does not fit the coin. Such a block
-/// is labelled, not hidden, and not counted with the coin's blocks. A
-/// ticker typed by hand is never contradicted, nor a block on Bitcoin
-/// work (it is a Bitcoin block, whatever the setting).
-pub fn other_chain(expected: Coin, seen: Seen) -> bool {
-    seen.not_bitcoin() && check(expected, seen) == Check::Mismatch
+/// A block on a job of class `seen` is not a Bitcoin block although the
+/// coin is set to BTC: labelled "not Bitcoin", not hidden, and not
+/// counted with the Bitcoin blocks.
+pub fn other_chain(ticker: &str, seen: Seen) -> bool {
+    check(ticker, seen) == Check::Mismatch
 }
 
-/// The coin a block found on a job of class `seen` is kept under: the
-/// ticker set, `BTC` for a block on Bitcoin work (whatever coin is
-/// picked from the list),
-/// or for a block on another chain the chain's label, so that the
-/// heights of the two (BCH, BSV and eCash are within a few thousand
-/// blocks of Bitcoin) never count against each other. A label may stand
-/// for several chains, so the firmware does not judge an other-chain
-/// block against the pool's tip, nor drop one for its height.
+/// What a block that is not Bitcoin is kept under in the block record
+/// (`coin`): never a ticker, so its height never counts against a
+/// Bitcoin block's, and an older firmware's web UI shows it as such.
+pub const NOT_BTC: &str = "not BTC";
+
+/// The coin a block found on a job of class `seen` is kept under:
+/// [`NOT_BTC`] for one that is not Bitcoin while BTC is set, `BTC` for
+/// the others while BTC is set, else the ticker as set.
 pub fn block_coin(ticker: &str, seen: Seen) -> String {
-    if other_chain(Coin::of(ticker), seen) {
-        seen.label().into()
-    } else if seen == Seen::Bitcoin && Coin::of(ticker) != Coin::Other {
+    if other_chain(ticker, seen) {
+        NOT_BTC.into()
+    } else if checks(ticker) {
         "BTC".into()
     } else {
         ticker.into()
@@ -400,9 +187,9 @@ pub const MISMATCH_EVENT_S: u64 = 600;
 pub enum Tell {
     /// No event.
     Nothing,
-    /// The pool's jobs stopped fitting the coin.
+    /// The pool's work stopped being Bitcoin.
     Start,
-    /// They fit again (or the setting stopped asking).
+    /// It is Bitcoin again, or the check stopped (another coin set).
     End,
 }
 
@@ -424,7 +211,7 @@ impl MismatchWatch {
         }
     }
 
-    /// The jobs do not fit now.
+    /// The work is not Bitcoin now.
     pub const fn on(&self) -> bool {
         self.on
     }
@@ -463,148 +250,79 @@ mod tests {
     use super::*;
     use crate::coinbase::nbits_difficulty;
 
-    const READ: Marks = Marks {
-        read: true,
-        witness: false,
-        ecash_fund: false,
-        test_net: false,
-    };
-    const WITNESS: Marks = Marks {
-        read: true,
-        witness: true,
-        ecash_fund: false,
-        test_net: false,
-    };
-    const ECASH: Marks = Marks {
-        read: true,
-        witness: false,
-        ecash_fund: true,
-        test_net: false,
-    };
-
-    #[test]
-    fn stored_tickers_move_onto_the_list_once() {
-        for (stored, now) in [
-            ("BTC", "BTC"),
-            ("", "BTC"),
-            (" btc ", "BTC"),
-            ("XBT", "BTC"),
-            ("Bitcoin", "BTC"),
-            ("bch", "BCH"),
-            ("BCHN", "BCH"),
-            ("Bitcoin Cash", "BCH"),
-            ("bsv", "BSV"),
-            ("BCHSV", "BSV"),
-            ("eCash", "XEC"),
-            ("BCHA", "XEC"),
-            ("xec", "XEC"),
-            ("DigiByte", "DGB"),
-            ("dgb-sha256", "DGB"),
-            ("FIX", "FIX"),
-            ("FixedCoin", "FIX"),
-            ("tbtc", "TBTC"),
-            ("nmc", "NMC"),
-            ("averyveryverylongticker", "AVERYVERYVER"),
-        ] {
-            assert_eq!(normalize(stored), now, "{stored}");
-            // Once is enough: the stored form stays.
-            assert_eq!(normalize(&normalize(stored)), now);
-        }
-        assert_eq!(Coin::of("ecash"), Coin::Xec);
-        assert_eq!(Coin::of("TBTC"), Coin::Other);
-        for c in Coin::LISTED {
-            assert_eq!(Coin::of(c.ticker().unwrap()), c);
-        }
-        assert_eq!(Coin::Other.ticker(), None);
-    }
-
-    #[test]
-    fn the_fallback_pool_has_its_own_coin_or_follows_the_main_pool() {
-        // Stored before v0.1.54: nothing, which follows the main pool.
-        assert_eq!(normalize_fallback(""), "");
-        assert_eq!(normalize_fallback("  "), "");
-        assert_eq!(normalize_fallback("-"), "", "no ticker in it: as the main pool");
-        assert_eq!(normalize_fallback("bch"), "BCH");
-        assert_eq!(normalize_fallback("eCash"), "XEC");
-        assert_eq!(normalize_fallback("tbtc"), "TBTC");
-        assert_eq!(pool_coin("BTC", "", true), "BTC");
-        assert_eq!(pool_coin("BCH", "", true), "BCH");
-        assert_eq!(pool_coin("BTC", "BCH", true), "BCH");
-        assert_eq!(pool_coin("BTC", "BCH", false), "BTC");
-    }
-
-    #[test]
-    fn script_marks_are_read() {
-        let mut m = Marks::default();
-        let mut c = vec![0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
-        c.extend([0x11; 32]);
-        m.see(&[0x76, 0xa9]);
-        assert_eq!(m, Marks::default());
-        m.see(&c[..20]);
-        assert!(!m.witness, "a cut commitment is not one");
-        m.see(&c);
-        assert!(m.witness);
-        m.see(&ECASH_FUND);
-        assert!(m.ecash_fund);
-        let mut other = ECASH_FUND;
-        other[5] ^= 1;
-        let mut n = Marks::default();
-        n.see(&other);
-        assert!(!n.ecash_fund);
-    }
-
-    /// The chains as of 6 Dec 2026: nbits from their difficulty.
     fn d(nbits: u32) -> f64 {
         nbits_difficulty(nbits)
     }
 
     #[test]
-    fn bitcoin_work_is_bitcoin_whatever_its_coinbase() {
-        let mut c = Classifier::new();
-        // Mainnet 2026 (about 145 T), with and without a commitment (an
-        // empty block's job may have none), and a coinbase not read.
-        let btc = d(0x1701_e2a0);
-        assert!(btc > 140e12 && btc < 150e12, "{btc}");
-        assert_eq!(c.job(btc, WITNESS), Seen::Bitcoin);
-        assert_eq!(c.job(btc, READ), Seen::Bitcoin);
-        assert_eq!(c.job(btc, Marks::default()), Seen::Bitcoin);
-        // At the floor still; the difficulty of 2019 too.
-        assert_eq!(Classifier::new().job(BTC_FLOOR, READ), Seen::Bitcoin);
-    }
-
-    #[test]
-    fn fixedcoin_jobs_fit_fix_with_or_without_a_commitment() {
-        // FixedCoin at height 60,340 (6 Dec 2026, nbits 0x19232934, about
-        // 122 M): Mining-Dutch jobs pay one P2PKH output and carry no
-        // witness commitment when the block has no witness transaction;
-        // ckpool-based pools always put one in.
-        let fix = d(0x1923_2934);
-        assert!(fix > 100e6 && fix < 150e6, "{fix}");
-        let mut c = Classifier::new();
-        let no_commitment = c.job(fix, READ);
-        let commitment = c.job(fix, WITNESS);
-        assert_eq!((no_commitment, commitment), (Seen::Cash, Seen::Segwit));
-        for s in [no_commitment, commitment] {
-            assert_eq!(check(Coin::Fix, s), Check::Match);
-            assert_eq!(check(Coin::Btc, s), Check::Mismatch);
+    fn only_btc_is_checked() {
+        for t in ["BTC", "btc", " Btc ", "", "  "] {
+            assert!(checks(t), "{t:?}");
+        }
+        for t in ["BCH", "XBT", "TBTC", "FIX", "BTC2", "B TC"] {
+            assert!(!checks(t), "{t:?}");
+            for s in [Seen::Unknown, Seen::Bitcoin, Seen::NotBitcoin] {
+                assert_eq!(check(t, s), Check::Unchecked);
+                assert!(!other_chain(t, s));
+                assert_eq!(block_coin(t, s), t, "the ticker as set");
+            }
         }
     }
 
     #[test]
-    fn test_networks_paying_the_miner_are_bitcoin() {
-        // testnet4 / signet / regtest: low difficulty and a witness
-        // commitment, like Qbit; the coinbase pays the miner's tb1/bcrt1
-        // address, so it is Bitcoin.
+    fn the_fallback_pool_has_its_own_coin() {
+        assert_eq!(pool_coin("BTC", "BCH", true), "BCH");
+        assert_eq!(pool_coin("BTC", "BCH", false), "BTC");
+        assert_eq!(pool_coin("BCH", "BTC", true), "BTC");
+    }
+
+    #[test]
+    fn bitcoin_work_is_bitcoin() {
         let mut c = Classifier::new();
-        let tn = Marks {
-            test_net: true,
-            ..WITNESS
-        };
-        assert_eq!(c.job(1.0, tn), Seen::Bitcoin);
-        assert_eq!(c.job(2e9, tn), Seen::Bitcoin);
-        assert_eq!(check(Coin::Btc, c.job(1.0, tn)), Check::Match);
-        // Without that mark the same job is a segwit alt.
-        assert_eq!(c.job(1.0, WITNESS), Seen::Segwit);
+        // Mainnet 2026 (about 145 T).
+        let btc = d(0x1701_e2a0);
+        assert!(btc > 140e12 && btc < 150e12, "{btc}");
+        assert_eq!(c.job(btc, false), Seen::Bitcoin);
+        // At the floor still; the difficulty of 2019 too.
+        assert_eq!(Classifier::new().job(BTC_FLOOR, false), Seen::Bitcoin);
+        assert_eq!(check("BTC", Seen::Bitcoin), Check::Match);
+    }
+
+    #[test]
+    fn the_other_chains_are_not_bitcoin() {
+        let mut c = Classifier::new();
+        // Qbit on a Braiins connection (ESP-Miner#1688, nbits 0x19021f73,
+        // about 2 G), BCH (535 G), BSV (42 G), eCash (7.5 G), FixedCoin
+        // (nbits 0x19232934, about 122 M), regtest.
+        for diff in [
+            d(0x1902_1f73),
+            535e9,
+            42.4e9,
+            7.47e9,
+            d(0x1923_2934),
+            d(0x207f_ffff),
+        ] {
+            assert_eq!(c.job(diff, false), Seen::NotBitcoin, "{diff}");
+        }
+        assert_eq!(check("BTC", Seen::NotBitcoin), Check::Mismatch);
+        assert_eq!(check("", Seen::NotBitcoin), Check::Mismatch);
+        // No difficulty to go by.
+        assert_eq!(c.job(0.0, false), Seen::Unknown);
+        assert_eq!(c.job(f64::NAN, false), Seen::Unknown);
+        assert_eq!(check("BTC", Seen::Unknown), Check::Unknown);
+    }
+
+    #[test]
+    fn test_networks_paying_the_miner_are_bitcoin() {
+        // testnet4 / signet / regtest: a tiny difficulty, but the
+        // coinbase pays the miner's tb1/bcrt1 address.
+        let mut c = Classifier::new();
+        assert_eq!(c.job(1.0, true), Seen::Bitcoin);
+        assert_eq!(c.job(2e9, true), Seen::Bitcoin);
+        // Without that mark the same job is not Bitcoin.
+        assert_eq!(c.job(1.0, false), Seen::NotBitcoin);
+        // The mark does not make a bogus difficulty believable.
+        assert_eq!(c.job(0.0, true), Seen::Unknown);
     }
 
     #[test]
@@ -614,114 +332,48 @@ mod tests {
         // nbits with a tiny target: far above any real difficulty.
         let bogus = d(0x0300_0001);
         assert!(bogus > MAX_DIFFICULTY, "{bogus}");
-        assert_eq!(c.job(bogus, WITNESS), Seen::Unknown);
-        assert_eq!(c.job(f64::INFINITY, WITNESS), Seen::Unknown);
-        assert_eq!(c.job(btc, WITNESS), Seen::Bitcoin);
-    }
-
-    #[test]
-    fn the_other_chains_are_not_bitcoin_and_their_family_shows() {
-        let mut c = Classifier::new();
-        // Qbit on a Braiins connection (ESP-Miner#1688, nbits 0x19021f73,
-        // about 2 G): a witness commitment, and a ckpool tag.
-        assert_eq!(c.job(d(0x1902_1f73), WITNESS), Seen::Segwit);
-        // BCH (535 G), BSV (42 G): no commitment.
-        assert_eq!(c.job(535e9, READ), Seen::Cash);
-        assert_eq!(c.job(42.4e9, READ), Seen::Cash);
-        // eCash (7.5 G) with its miner fund; without it the Cash family.
-        assert_eq!(c.job(7.47e9, ECASH), Seen::Ecash);
-        assert_eq!(c.job(7.47e9, READ), Seen::Cash);
-        // FixedCoin (125 M), coinbase not readable.
-        assert_eq!(c.job(125e6, Marks::default()), Seen::NotBitcoin);
-        // No difficulty to go by.
-        assert_eq!(c.job(0.0, READ), Seen::Unknown);
-        assert_eq!(c.job(f64::NAN, READ), Seen::Unknown);
-        // A test network or regtest has segwit and a tiny difficulty.
-        assert_eq!(c.job(d(0x207f_ffff), WITNESS), Seen::Segwit);
+        assert_eq!(c.job(bogus, false), Seen::Unknown);
+        assert_eq!(c.job(f64::INFINITY, false), Seen::Unknown);
+        assert_eq!(c.job(btc, false), Seen::Bitcoin);
     }
 
     #[test]
     fn below_a_quarter_of_the_highest_on_the_connection_is_not_bitcoin() {
         let mut c = Classifier::new();
-        assert_eq!(c.job(145e12, WITNESS), Seen::Bitcoin);
+        assert_eq!(c.job(145e12, false), Seen::Bitcoin);
         // A real retarget moves by less than that.
-        assert_eq!(c.job(120e12, WITNESS), Seen::Bitcoin);
-        assert_eq!(c.job(36.3e12, WITNESS), Seen::Bitcoin);
+        assert_eq!(c.job(120e12, false), Seen::Bitcoin);
+        assert_eq!(c.job(36.3e12, false), Seen::Bitcoin);
         // A chain above the floor but at a fraction of Bitcoin's.
-        assert_eq!(c.job(36e12, WITNESS), Seen::Segwit);
-        assert_eq!(c.job(20e12, READ), Seen::Cash);
+        assert_eq!(c.job(36e12, false), Seen::NotBitcoin);
         // A new connection starts over.
         let mut c = Classifier::new();
-        assert_eq!(c.job(20e12, READ), Seen::Bitcoin);
+        assert_eq!(c.job(20e12, false), Seen::Bitcoin);
     }
 
     #[test]
-    fn the_setting_is_checked_against_the_family() {
-        use Check::*;
-        use Seen as S;
-        let cases = [
-            (Coin::Btc, S::Bitcoin, Match),
-            (Coin::Btc, S::Cash, Mismatch),
-            (Coin::Btc, S::Ecash, Mismatch),
-            (Coin::Btc, S::Segwit, Mismatch),
-            (Coin::Btc, S::NotBitcoin, Mismatch),
-            (Coin::Btc, S::Unknown, Unknown),
-            (Coin::Bch, S::Cash, Match),
-            (Coin::Bch, S::Ecash, Mismatch),
-            (Coin::Bch, S::Bitcoin, Mismatch),
-            (Coin::Bch, S::Segwit, Mismatch),
-            (Coin::Bch, S::NotBitcoin, Unknown),
-            (Coin::Bsv, S::Cash, Match),
-            (Coin::Xec, S::Ecash, Match),
-            (Coin::Xec, S::Cash, Match),
-            (Coin::Dgb, S::Segwit, Match),
-            (Coin::Dgb, S::Cash, Mismatch),
-            (Coin::Dgb, S::Bitcoin, Mismatch),
-            (Coin::Fix, S::Segwit, Match),
-            (Coin::Fix, S::Cash, Match),
-            (Coin::Fix, S::Bitcoin, Mismatch),
-            (Coin::Other, S::Bitcoin, Unchecked),
-            (Coin::Other, S::Cash, Unchecked),
-            (Coin::Other, S::Unknown, Unchecked),
-        ];
-        for (coin, seen, want) in cases {
-            assert_eq!(check(coin, seen), want, "{coin:?} {seen:?}");
-        }
+    fn a_job_not_on_record_goes_by_its_difficulty() {
+        assert_eq!(by_difficulty(145e12), Seen::Bitcoin);
+        assert_eq!(by_difficulty(535e9), Seen::NotBitcoin);
+        assert_eq!(by_difficulty(0.0), Seen::Unknown);
+        assert_eq!(by_difficulty(2e18), Seen::Unknown);
     }
 
     #[test]
-    fn a_block_on_another_chain_is_labelled_and_kept_apart() {
-        // Set to BTC, Qbit work: another chain, kept under its label.
-        assert!(other_chain(Coin::Btc, Seen::Segwit));
-        assert_eq!(block_coin("BTC", Seen::Segwit), "DGB/QBIT");
-        assert_eq!(block_coin("BTC", Seen::Cash), "BCH/BSV/XEC");
-        assert_eq!(block_coin("BTC", Seen::NotBitcoin), "?");
-        // Bitcoin work: a Bitcoin block, whatever the setting.
-        assert!(!other_chain(Coin::Btc, Seen::Bitcoin));
-        assert!(!other_chain(Coin::Bch, Seen::Bitcoin));
-        assert_eq!(block_coin("BTC", Seen::Bitcoin), "BTC");
-        assert_eq!(block_coin("BCH", Seen::Bitcoin), "BTC");
-        assert_eq!(block_coin("TBTC", Seen::Bitcoin), "TBTC");
-        // Set to BCH and mining BCH: the coin's own block.
-        assert!(!other_chain(Coin::Bch, Seen::Cash));
-        assert_eq!(block_coin("BCH", Seen::Cash), "BCH");
-        // Set to BCH, eCash work: another chain.
-        assert_eq!(block_coin("BCH", Seen::Ecash), "XEC");
-        // Unknown: as before.
-        assert_eq!(block_coin("BTC", Seen::Unknown), "BTC");
-        // A hand-typed ticker is never contradicted.
-        assert!(!other_chain(Coin::Other, Seen::Segwit));
-        assert_eq!(block_coin("TBTC", Seen::Segwit), "TBTC");
-        for s in [
-            Seen::Unknown,
-            Seen::Bitcoin,
-            Seen::NotBitcoin,
-            Seen::Cash,
-            Seen::Ecash,
-            Seen::Segwit,
-        ] {
-            assert_eq!(Seen::parse(s.word()), s);
+    fn a_block_that_is_not_bitcoin_is_kept_apart() {
+        assert!(other_chain("BTC", Seen::NotBitcoin));
+        assert_eq!(block_coin("BTC", Seen::NotBitcoin), NOT_BTC);
+        assert_eq!(block_coin("btc", Seen::NotBitcoin), NOT_BTC);
+        // Bitcoin work, or nothing to go by: a Bitcoin block, as before.
+        for s in [Seen::Bitcoin, Seen::Unknown] {
+            assert!(!other_chain("BTC", s));
+            assert_eq!(block_coin("BTC", s), "BTC");
+            assert_eq!(block_coin("", s), "BTC");
         }
+        assert!(
+            !checks(NOT_BTC),
+            "never read back as a ticker that is checked"
+        );
     }
 
     #[test]
@@ -742,7 +394,7 @@ mod tests {
         assert_eq!(w.job(Check::Match, 110), Tell::Nothing);
         // After ten minutes again.
         assert_eq!(w.job(Check::Mismatch, 20 + MISMATCH_EVENT_S), Tell::Start);
-        // The setting switched to a hand-typed ticker: over.
+        // The setting switched to another coin: over.
         assert_eq!(w.job(Check::Unchecked, 700), Tell::End);
         assert_eq!(w.job(Check::Unchecked, 701), Tell::Nothing);
     }

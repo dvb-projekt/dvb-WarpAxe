@@ -35,7 +35,6 @@ static ES: &[(&str, &str)] = &[
         "Clock or voltage changed during the test",
         "Frec. o voltaje cambiados en la prueba",
     ),
-    ("Coin · pool sends", "Moneda · el pool envía"),
     ("Core", "Núcleo"),
     ("Core voltage", "Voltaje núcleo"),
     ("Current", "Corriente"),
@@ -113,6 +112,7 @@ static ES: &[(&str, &str)] = &[
     ("Password · 10 digits", "Contraseña · 10 dígitos"),
     ("Phases", "Fases"),
     ("Pool difficulty", "Dificultad del pool"),
+    ("Pool sends", "El pool envía"),
     ("Power", "Potencia"),
     (
         "Preparing flash · do not power off",
@@ -149,6 +149,7 @@ static ES: &[(&str, &str)] = &[
     ("blocks", "bloques"),
     ("d", "d"),
     ("months", "meses"),
+    ("no Bitcoin work", "sin trabajo Bitcoin"),
     ("not Bitcoin", "no es Bitcoin"),
     ("not connected", "no conectado"),
     (
@@ -200,7 +201,6 @@ static FR: &[(&str, &str)] = &[
         "Clock or voltage changed during the test",
         "Fréq. ou tension modifiée pendant le test",
     ),
-    ("Coin · pool sends", "Monnaie · le pool envoie"),
     ("Core", "Cœur"),
     ("Core voltage", "Tension cœur"),
     ("Current", "Courant"),
@@ -278,6 +278,7 @@ static FR: &[(&str, &str)] = &[
     ("Password · 10 digits", "Mot de passe · 10 chiffres"),
     ("Phases", "Phases"),
     ("Pool difficulty", "Difficulté du pool"),
+    ("Pool sends", "Le pool envoie"),
     ("Power", "Puissance"),
     (
         "Preparing flash · do not power off",
@@ -314,6 +315,7 @@ static FR: &[(&str, &str)] = &[
     ("blocks", "blocs"),
     ("d", "j"),
     ("months", "mois"),
+    ("no Bitcoin work", "pas de travail Bitcoin"),
     ("not Bitcoin", "pas Bitcoin"),
     ("not connected", "non branché"),
     (
@@ -359,7 +361,6 @@ static IT: &[(&str, &str)] = &[
         "Clock or voltage changed during the test",
         "Freq. o tensione modificate nel test",
     ),
-    ("Coin · pool sends", "Moneta · il pool invia"),
     ("Core", "Core"),
     ("Core voltage", "Tensione core"),
     ("Current", "Corrente"),
@@ -437,6 +438,7 @@ static IT: &[(&str, &str)] = &[
     ("Password · 10 digits", "Password · 10 cifre"),
     ("Phases", "Fasi"),
     ("Pool difficulty", "Difficoltà del pool"),
+    ("Pool sends", "Il pool invia"),
     ("Power", "Potenza"),
     (
         "Preparing flash · do not power off",
@@ -473,6 +475,7 @@ static IT: &[(&str, &str)] = &[
     ("blocks", "blocchi"),
     ("d", "g"),
     ("months", "mesi"),
+    ("no Bitcoin work", "nessun lavoro Bitcoin"),
     ("not Bitcoin", "non Bitcoin"),
     ("not connected", "non collegata"),
     (
@@ -521,7 +524,6 @@ static PT: &[(&str, &str)] = &[
         "Clock or voltage changed during the test",
         "Freq. ou tensão mudou no teste",
     ),
-    ("Coin · pool sends", "Moeda · o pool envia"),
     ("Core", "Núcleo"),
     ("Core voltage", "Tensão núcleo"),
     ("Current", "Corrente"),
@@ -599,6 +601,7 @@ static PT: &[(&str, &str)] = &[
     ("Password · 10 digits", "Senha · 10 dígitos"),
     ("Phases", "Fases"),
     ("Pool difficulty", "Dificuldade do pool"),
+    ("Pool sends", "O pool envia"),
     ("Power", "Potência"),
     (
         "Preparing flash · do not power off",
@@ -635,6 +638,7 @@ static PT: &[(&str, &str)] = &[
     ("blocks", "blocos"),
     ("d", "d"),
     ("months", "meses"),
+    ("no Bitcoin work", "sem trabalho Bitcoin"),
     ("not Bitcoin", "não é Bitcoin"),
     ("not connected", "não conectada"),
     (

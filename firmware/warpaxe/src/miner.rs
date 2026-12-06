@@ -178,11 +178,11 @@ pub struct MinerState {
     /// The last recorded block's height and the uptime second it was
     /// found at.
     pub last_block: Option<(u64, u64)>,
-    /// That block is on another chain than the coin set (docs/26): the
-    /// chain's label (`warpaxe_stratum::coin::Seen::label`).
-    pub last_block_other: Option<&'static str>,
-    /// Nonces since boot that met the target of a job for another chain
-    /// (not in `blocks_found`).
+    /// That block is on work that is not Bitcoin while BTC is set
+    /// (docs/26).
+    pub last_block_other: bool,
+    /// Nonces since boot that met the target of a job that is not
+    /// Bitcoin while BTC is set (not in `blocks_found`).
     pub other_chain_found: u32,
 }
 
@@ -410,9 +410,10 @@ pub fn reg_scan() -> Option<RegScan> {
 /// here, stored as explorers show them), and in the event log. From the
 /// mining threads, whose stacks are internal (an NVS write).
 ///
-/// A job that is not for the coin set (`warpaxe_stratum::coin`, docs/26:
-/// another chain's work on the connection) gives a block on that chain:
-/// recorded and shown as such, never as one of the coin's.
+/// A job that is not Bitcoin while the coin of the pool in use is BTC
+/// (`warpaxe_stratum::coin`, docs/26: another chain's work on the
+/// connection) gives a block on that chain: recorded and shown as "not
+/// Bitcoin", never as a Bitcoin block.
 ///
 /// Nothing stored, logged or put into the event log for another nonce
 /// that meets the target on the parent of the block already recorded,
@@ -421,7 +422,7 @@ pub fn reg_scan() -> Option<RegScan> {
 pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev: &[u8; 32]) {
     let seen = stratum::job_seen(job_id, nbits);
     let ticker = stratum::active_coin();
-    let other = coin::other_chain(coin::Coin::of(&ticker), seen);
+    let other = coin::other_chain(&ticker, seen);
     let key = coin::block_coin(&ticker, seen);
     let hex = block::hash_hex(hash);
     let first = config::record_block(
@@ -440,19 +441,22 @@ pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev:
         }
         if first {
             s.last_block = Some((height, diag::uptime_s()));
-            s.last_block_other = other.then_some(seen.label());
+            s.last_block_other = other;
         }
     });
     if !first {
         return;
     }
+    // The job's own network difficulty, not the current job's.
+    let job_diff = warpaxe_stratum::coinbase::nbits_difficulty(nbits);
     if other {
+        let d = warpaxe_alerts::message::si(job_diff);
         log::warn!(
-            "miner: block on another chain ({key}) at height {height} (hash {hex}): the job was not {ticker}"
+            "miner: block on work that is not Bitcoin at height {height} (hash {hex}, network difficulty {d})"
         );
         crate::events::record(
             "block",
-            warpaxe_diag::events::detail::block_other(height, &key),
+            warpaxe_diag::events::detail::block_other(height, &d),
         );
     } else {
         log::warn!("miner: BLOCK FOUND at height {height} (hash {hex})");
@@ -461,7 +465,12 @@ pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev:
             warpaxe_diag::events::detail::block_found(height, &key),
         );
     }
-    crate::alerts::block(height, hash_difficulty(hash), key, other);
+    crate::alerts::block(
+        height,
+        hash_difficulty(hash),
+        key,
+        other.then_some(job_diff),
+    );
     // The watch looks at the newest work again, with this block in
     // hand (the CPU miner finds on another thread than it watches on).
     *WATCHED_TIP.lock().unwrap() = None;
@@ -481,8 +490,8 @@ static WATCHED_TIP: Mutex<Option<([u8; 32], u64, coin::Seen)>> = Mutex::new(None
 /// mining loops, whose stacks are internal
 /// (a change is one NVS write and an event); nothing happens until the
 /// newest work's parent or height changes. Work for another coin (a
-/// pool switch, a fallback on another chain, another chain's job on the
-/// same connection: `coin::block_coin` keys it apart) says nothing.
+/// pool switch, a fallback on another chain, work that is not Bitcoin
+/// on a BTC connection: `coin::block_coin` keys it apart) says nothing.
 pub fn watch_block() {
     let Some(tip) = stratum::tip() else {
         return;
@@ -501,8 +510,8 @@ pub fn watch_block() {
     ) else {
         return;
     };
-    // An other-chain block's label may stand for several chains: the
-    // pool's tip cannot tell whether it was orphaned (docs/26).
+    // A block that is not Bitcoin may be on any chain: the pool's tip
+    // cannot tell whether it was orphaned (docs/26).
     if b.other {
         return;
     }
