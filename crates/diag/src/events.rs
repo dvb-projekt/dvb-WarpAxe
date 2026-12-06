@@ -963,7 +963,7 @@ pub fn english(c: &str, p: &Map<String, Value>) -> Option<String> {
             g("h")
         ),
         "block_other" => format!(
-            "block {} found on another chain ({}): not a block of the coin set, counted apart",
+            "block {} found on another chain ({}): not a block of the configured coin, counted separately",
             g("h"),
             g("chain")
         ),
@@ -1405,7 +1405,7 @@ mod tests {
             (detail::block_found(54110, "FIX"), "block 54110 found (FIX)"),
             (
                 detail::block_other(204_400, "DGB/QBIT"),
-                "block 204400 found on another chain (DGB/QBIT): not a block of the coin set, counted apart",
+                "block 204400 found on another chain (DGB/QBIT): not a block of the configured coin, counted separately",
             ),
             (
                 detail::coin_mismatch("BTC", "BCH/BSV/XEC"),

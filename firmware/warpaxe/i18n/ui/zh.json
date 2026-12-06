@@ -788,8 +788,8 @@
   "coin_other": "其他",
   "coin_other_ph": "代码，例如 NMC",
   "coin_line": "设置：{set} · 矿池下发：{got}",
-  "coin_mm_title": "矿池下发了其他任务",
-  "coin_mm_dash": "设置：{set} · 矿池下发的是 {got}。在这些任务上找到的区块属于其他链，不是 {set} 的区块。",
+  "coin_mm_title": "矿池下发了其他币种的任务",
+  "coin_mm_dash": "设置：{set} · 矿池下发：{got}。在这些任务上找到的区块属于其他链，不是 {set} 的区块。",
   "evd_block_other": "在其他链（{chain}）上找到区块 {h}，单独计数",
   "evd_coin_mismatch": "矿池下发的任务不是 {want}（看起来是 {got}）",
   "evd_coin_match": "矿池的任务重新符合 {want}"

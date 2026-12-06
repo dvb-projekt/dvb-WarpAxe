@@ -145,8 +145,9 @@ Its coinbases do not tell it apart:
 
 Its difficulty, about 122 M at height 60,340 (6 Dec 2026; 18 M to 570 M
 over the past year), is around a million times below Bitcoin's, so it is
-never taken for Bitcoin, but it overlaps DigiByte's range and is not far
-below eCash's. A difficulty band would break with the next swing.
+never taken for Bitcoin, but it overlaps DigiByte's range, and its peak
+was only about 13 times below eCash's current difficulty. A difficulty
+band would break with the next swing.
 
 So the classifier keeps FIX as "fits any class that is not Bitcoin"
 (`Family::AnyAlt`). With the coin set to FIX that is right. With
@@ -192,8 +193,8 @@ readings:
 - A block on Bitcoin work is a Bitcoin block whatever is set, so
   following the main pool can never hide a Bitcoin block. At worst a
   BTC main pool with a BCH fallback shows the mismatch notice until
-  the fallback's coin is set, which is what v0.1.54 did without the
-  field.
+  the fallback's coin is set, which is how the check behaved before the
+  field was added.
 
 The API takes an empty value (same as the main pool) or a ticker as for
 `coinTicker`.
@@ -212,12 +213,9 @@ The check compares the coin of the pool in use with the job's class:
 | Other | not checked (`unchecked`, grey) |
 
 There are four results: `match`, `mismatch`, `unknown` (no job yet, or a
-job that is not Bitcoin but whose family cannot be read) and
-`unchecked`. Only `mismatch` is a warning. `unknown` and `unchecked` are
-grey, never a warning.
-
-The coin set is for the main pool. The fallback pool has no setting of
-its own and is checked against the same one (open point below).
+job that is not Bitcoin but whose family cannot be read while a coin
+other than BTC is set) and `unchecked`. Only `mismatch` is a warning.
+`unknown` and `unchecked` are grey, never a warning.
 
 ## A block on another chain
 
@@ -248,9 +246,9 @@ the setting.
   when another listed coin is set.
 - **Event**: `block_other` (height, chain), in place of `block_found`.
 - **Discord**: "⚠️ block on another chain (BCH/BSV/XEC) at height …: the
-  pool sent work that is not for the coin set, this is not a block of that
-  coin". There is no confetti emoji and no network difficulty of
-  whatever job is current.
+  pool sent work that is not for the configured coin, so this is not a
+  block of that coin". There is no confetti emoji and no network
+  difficulty of whatever job is current.
 - **API**: `lastBlock.otherChain`, `otherChainBlocksTotal` (stored) and
   `otherChainFound` (RAM, like `blockFound`). `blocksFoundTotal` and
   `blockFound` count only the coin's blocks.
@@ -292,7 +290,7 @@ the setting.
   mismatch). The pool's tag moved beside the worker. Every page shows a
   3-px amber bar along the bottom (`docs/screenshots/lcd-coin-mismatch.png`).
 - **OLED**: the pool and block slides show "POOL BCH/BSV/XEC" in their
-  second line.
+  second line ("POOL NOT BTC" when the family cannot be read).
 - **Events**: `coin_mismatch` (set, seen) when a stretch starts and
   `coin_match` when the work fits again, or the setting moves to Other.
   - They are written at most once per 10 minutes (`MISMATCH_EVENT_S`).
@@ -339,8 +337,8 @@ Where it went (`tools/image-breakdown.py`):
 | Strings, other rodata and the audit fixes | about +3.3 KB |
 
 Most of the firmware code is the two display screens, inlined into
-`Ui::lcd` (+3.5 KB) and `Ui::frame` (+1.3 KB). This is more than the 5–10 KB
-estimated beforehand. If room gets short, the LCD ₿ could become a
+`Ui::lcd` (+3.5 KB) and `Ui::frame` (+1.3 KB). The total is more than the
+5–10 KB estimated beforehand. If room gets short, the LCD ₿ could become a
 sprite in place of the polylines; that was not tried.
 
 ## The explorer lookup (designed, not built)

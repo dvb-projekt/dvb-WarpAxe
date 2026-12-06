@@ -156,7 +156,7 @@ impl Alert {
                 coin,
                 other: true,
             } => format!(
-                "⚠️ {h}: block on another chain ({}) at height {height}, difficulty {}: the pool sent work that is not for the coin set, this is not a block of that coin",
+                "⚠️ {h}: block on another chain ({}) at height {height}, difficulty {}: the pool sent work that is not for the configured coin, so this is not a block of that coin",
                 plain(coin, 12),
                 si(*diff)
             ),
@@ -366,7 +366,7 @@ mod tests {
                     other: true,
                 },
                 145.1e12,
-                "⚠️ bitaxe602: block on another chain (DGB/QBIT) at height 204400, difficulty 2.10G: the pool sent work that is not for the coin set, this is not a block of that coin",
+                "⚠️ bitaxe602: block on another chain (DGB/QBIT) at height 204400, difficulty 2.10G: the pool sent work that is not for the configured coin, so this is not a block of that coin",
             ),
             (
                 Alert::Fallback { fails: 3 },
