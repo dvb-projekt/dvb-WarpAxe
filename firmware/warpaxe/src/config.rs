@@ -717,7 +717,11 @@ pub fn record_block(
             has_hash: !b.hash.is_empty(),
             orphaned: b.status == "orphaned",
         });
-        if block::repeats(last.as_ref(), &recent, height, coin, prev) {
+        // An other-chain label may stand for several chains (BCH, BSV and
+        // eCash under one), so its height says nothing about the block
+        // before it: such a find is dropped only for a parent seen.
+        let by_height = if other { None } else { last.as_ref() };
+        if block::repeats(by_height, &recent, height, coin, prev) {
             return false;
         }
         block::remember_parent(&mut recent, prev);
@@ -733,7 +737,9 @@ pub fn record_block(
         b.other = other;
         b.hash = hash.into();
         b.prev = prev.into();
-        b.status = "pending".into();
+        // The tip of the coin's work says nothing about another chain's
+        // block (`miner::watch_block`): its status stays unknown.
+        b.status = if other { "unknown" } else { "pending" }.into();
         b.clone()
     };
     if let Ok(json) = serde_json::to_string(&b) {

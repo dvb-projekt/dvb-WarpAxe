@@ -146,6 +146,10 @@ pub struct Marks {
     pub witness: bool,
     /// An output pays eCash's miner fund.
     pub ecash_fund: bool,
+    /// An output pays the miner's own address on a Bitcoin test network
+    /// (testnet, signet, regtest): the work is Bitcoin, whatever its
+    /// difficulty.
+    pub test_net: bool,
 }
 
 /// eCash's miner fund (P2SH, consensus since 2020; the output every
@@ -240,6 +244,12 @@ pub struct Classifier {
     highest: f64,
 }
 
+/// Above this a job's difficulty is not believed (Bitcoin is near 1.5e14
+/// in late 2026): one bogus nbits from a pool must not lift the highest
+/// difficulty seen so far that every real Bitcoin job after it falls
+/// below the quarter rule.
+pub const MAX_DIFFICULTY: f64 = 1e18;
+
 impl Classifier {
     /// For a new connection.
     pub const fn new() -> Self {
@@ -249,8 +259,11 @@ impl Classifier {
     /// The class of a job of network difficulty `difficulty` (from its
     /// nbits) with these coinbase marks.
     pub fn job(&mut self, difficulty: f64, marks: Marks) -> Seen {
-        if !(difficulty.is_finite() && difficulty > 0.0) {
+        if !(difficulty.is_finite() && difficulty > 0.0 && difficulty <= MAX_DIFFICULTY) {
             return Seen::Unknown;
+        }
+        if marks.test_net {
+            return Seen::Bitcoin;
         }
         self.highest = self.highest.max(difficulty);
         if difficulty >= BTC_FLOOR && difficulty * 4.0 >= self.highest {
@@ -330,12 +343,18 @@ pub fn other_chain(expected: Coin, seen: Seen) -> bool {
 }
 
 /// The coin a block found on a job of class `seen` is kept under: the
-/// ticker set, or for a block on another chain the chain's label, so
-/// that the heights of the two (BCH, BSV and eCash are within a few
-/// thousand blocks of Bitcoin) never count against each other.
+/// ticker set, `BTC` for a block on Bitcoin work (whatever coin is
+/// picked from the list),
+/// or for a block on another chain the chain's label, so that the
+/// heights of the two (BCH, BSV and eCash are within a few thousand
+/// blocks of Bitcoin) never count against each other. A label may stand
+/// for several chains, so the firmware does not judge an other-chain
+/// block against the pool's tip, nor drop one for its height.
 pub fn block_coin(ticker: &str, seen: Seen) -> String {
     if other_chain(Coin::of(ticker), seen) {
         seen.label().into()
+    } else if seen == Seen::Bitcoin && Coin::of(ticker) != Coin::Other {
+        "BTC".into()
     } else {
         ticker.into()
     }
@@ -419,16 +438,19 @@ mod tests {
         read: true,
         witness: false,
         ecash_fund: false,
+        test_net: false,
     };
     const WITNESS: Marks = Marks {
         read: true,
         witness: true,
         ecash_fund: false,
+        test_net: false,
     };
     const ECASH: Marks = Marks {
         read: true,
         witness: false,
         ecash_fund: true,
+        test_net: false,
     };
 
     #[test]
@@ -504,6 +526,35 @@ mod tests {
         assert_eq!(c.job(btc, Marks::default()), Seen::Bitcoin);
         // At the floor still; the difficulty of 2019 too.
         assert_eq!(Classifier::new().job(BTC_FLOOR, READ), Seen::Bitcoin);
+    }
+
+    #[test]
+    fn test_networks_paying_the_miner_are_bitcoin() {
+        // testnet4 / signet / regtest: low difficulty and a witness
+        // commitment, like Qbit; the coinbase pays the miner's tb1/bcrt1
+        // address, so it is Bitcoin.
+        let mut c = Classifier::new();
+        let tn = Marks {
+            test_net: true,
+            ..WITNESS
+        };
+        assert_eq!(c.job(1.0, tn), Seen::Bitcoin);
+        assert_eq!(c.job(2e9, tn), Seen::Bitcoin);
+        assert_eq!(check(Coin::Btc, c.job(1.0, tn)), Check::Match);
+        // Without that mark the same job is a segwit alt.
+        assert_eq!(c.job(1.0, WITNESS), Seen::Segwit);
+    }
+
+    #[test]
+    fn a_bogus_difficulty_does_not_poison_the_connection() {
+        let mut c = Classifier::new();
+        let btc = d(0x1701_e2a0);
+        // nbits with a tiny target: far above any real difficulty.
+        let bogus = d(0x0300_0001);
+        assert!(bogus > MAX_DIFFICULTY, "{bogus}");
+        assert_eq!(c.job(bogus, WITNESS), Seen::Unknown);
+        assert_eq!(c.job(f64::INFINITY, WITNESS), Seen::Unknown);
+        assert_eq!(c.job(btc, WITNESS), Seen::Bitcoin);
     }
 
     #[test]
@@ -587,6 +638,8 @@ mod tests {
         assert!(!other_chain(Coin::Btc, Seen::Bitcoin));
         assert!(!other_chain(Coin::Bch, Seen::Bitcoin));
         assert_eq!(block_coin("BTC", Seen::Bitcoin), "BTC");
+        assert_eq!(block_coin("BCH", Seen::Bitcoin), "BTC");
+        assert_eq!(block_coin("TBTC", Seen::Bitcoin), "TBTC");
         // Set to BCH and mining BCH: the coin's own block.
         assert!(!other_chain(Coin::Bch, Seen::Cash));
         assert_eq!(block_coin("BCH", Seen::Cash), "BCH");

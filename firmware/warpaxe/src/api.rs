@@ -873,7 +873,7 @@ fn pool_refuse(v: &mut serde_json::Value) -> Option<String> {
                     o.insert("coinTicker".into(), serde_json::Value::String(t));
                 }
             }
-            _ => return Some("coinTicker: 1 to 8 letters or digits".into()),
+            _ => return Some("coinTicker: 1 to 12 letters or digits".into()),
         }
     }
     for k in ["stratumV2ChannelType", "fallbackStratumV2ChannelType"] {
@@ -909,11 +909,17 @@ fn pool_refuse(v: &mut serde_json::Value) -> Option<String> {
 /// A coin ticker as the web UI shows it: upper case, 1–8 letters or
 /// digits; empty means the default, BTC.
 fn normalize_ticker(t: &str) -> Option<String> {
-    let t = t.trim().to_ascii_uppercase();
-    if t.is_empty() {
-        return Some("BTC".into());
+    use warpaxe_stratum::coin;
+    // Names such as "Bitcoin Cash" map onto the list (docs/26); a
+    // hand-typed ticker ("Other") is 1 to 12 letters or digits.
+    let t = t.trim();
+    if t.chars().count() > coin::MAX_TICKER * 2 {
+        return None;
     }
-    (t.len() <= 8 && t.chars().all(|c| c.is_ascii_alphanumeric())).then_some(t)
+    let n = coin::normalize(t);
+    let listed = coin::Coin::of(&n) != coin::Coin::Other;
+    let typed = t.chars().count() <= coin::MAX_TICKER;
+    (listed || (typed && n.chars().all(|c| c.is_ascii_alphanumeric()))).then_some(n)
 }
 
 /// WarpAxe's own state document.

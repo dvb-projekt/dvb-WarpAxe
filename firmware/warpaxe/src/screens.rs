@@ -2588,8 +2588,9 @@ fn other_block(c: &mut Canvas, height: u64, chain: &str, t: f32) {
 
 // ------------------------------------------------------------------ OLED
 
-/// The OLED's ₿, 1 bit: a ring (radius 11.5 around (11.5, 11.5)) with the
-/// letter in it, 24 × 24. `#` is a lit pixel of the letter.
+/// The OLED's ₿, 1 bit: the letter (11 wide, 15 high; `#` is a lit
+/// pixel), drawn inside a ring of radius 11.5 around (11.5, 11.5), which
+/// spans 24 × 24.
 const OLED_BTC: [&str; 15] = [
     "..#..#.....",
     "..#..#.....",

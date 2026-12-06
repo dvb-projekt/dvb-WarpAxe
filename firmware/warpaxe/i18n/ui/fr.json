@@ -780,14 +780,14 @@
   "evd_cores_back": "puce {c} : les {of} groupes de cœurs sont de nouveau actifs",
   "blk_other_total": "{n} sur d’autres chaînes",
   "blk_other_title": "Bloc sur une autre chaîne",
-  "blk_other_note": "Le pool a envoyé du travail d’une autre chaîne alors que la monnaie réglée est {coin}. Ce share a atteint la difficulté bien plus basse de cette chaîne : ce n’est pas un bloc Bitcoin et il n’est pas compté parmi vos blocs.",
+  "blk_other_note": "Le pool a envoyé du travail d’une autre chaîne alors que la monnaie réglée est {coin}. Ce share a atteint la difficulté bien plus basse de cette chaîne : ce n’est pas un bloc {coin} et il est compté à part de vos blocs.",
   "coin_not_btc": "pas Bitcoin",
   "coin_other": "Autre",
   "coin_other_ph": "Symbole, p. ex. NMC",
   "coin_line": "Réglée : {set} · le pool envoie : {got}",
   "coin_mm_title": "Le pool envoie un autre travail",
   "coin_mm_dash": "Réglée : {set} · le pool envoie {got}. Un bloc sur ce travail est un bloc sur une autre chaîne, pas un bloc {set}.",
-  "evd_block_other": "bloc {h} trouvé sur une autre chaîne ({chain}), non compté",
+  "evd_block_other": "bloc {h} trouvé sur une autre chaîne ({chain}), compté à part",
   "evd_coin_mismatch": "le pool envoie du travail qui n’est pas {want} (cela ressemble à {got})",
   "evd_coin_match": "le travail du pool correspond de nouveau à {want}"
 }

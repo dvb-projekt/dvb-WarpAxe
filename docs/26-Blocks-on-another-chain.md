@@ -64,7 +64,7 @@ XEC 978,752).
   its hashrate market (Braiins Hashpower), which points bought hashrate
   at the buyer's pool. Braiins does not document this.
 
-What we do differently, by Oliver's decision on 6 Dec:
+What we do differently (decided on 6 Dec):
 
 - **Label, never suppress.** The share still goes to the pool and the
   find stays visible, as Hexfox and johnny9 asked, so a pool's chain
@@ -87,6 +87,13 @@ no setting and no network access.
      The classifier starts over with each connection.
    - The rule only matters for a chain between 10 T and a quarter of
      Bitcoin's. No such chain exists today.
+   - A difficulty above `MAX_DIFFICULTY` (1e18, about 7,000 times
+     Bitcoin's) is not believed: the job is `unknown` and does not raise
+     the highest seen, so one bogus nbits from a pool cannot turn every
+     real Bitcoin job after it into "not Bitcoin".
+   - A coinbase that pays the miner's own address on a Bitcoin test
+     network (`tb1…`, `bcrt1…`, `m…`/`n…`/`2…`) is Bitcoin whatever its
+     difficulty (`Marks::test_net`): testnet4, signet and regtest.
 2. **The family, for a job that is not Bitcoin: the coinbase.** This
    comes from the outputs `payout.rs` already decodes; `Payout::marks`
    carries it.
@@ -114,7 +121,7 @@ lookup below.
 | Qbit | ~2 G | yes | `segwit` |
 | DGB (SHA-256) | far below 1 G | yes | `segwit` |
 | FIX (FixedCoin) | ~125 M | unknown | `cash` or `segwit` |
-| testnet4 / regtest | low | yes | `segwit` |
+| testnet4 / signet / regtest | low | yes | `btc` when the coinbase pays the miner's test address, else `segwit` |
 
 ## The coin setting
 
@@ -130,7 +137,8 @@ tools read it as before. `coin::normalize` maps what was stored before:
   `FixedCoin` → FIX; `XBT` → BTC);
 - an empty value becomes BTC;
 - anything else is kept, in upper case and cut to 12 characters. This
-  is "Other".
+  is "Other". The API takes 1 to 12 letters or digits for it (the names
+  above, up to 24 characters with spaces or dashes, are mapped first).
 
 The mapping runs when the config is read at boot (in RAM; it is stored
 with the next save) and on every PATCH, so a saved pool profile's coin
@@ -169,15 +177,24 @@ the setting.
   like a leftover.
   - It is counted in `o` (stored only once there is one), not in `n`.
   - The last block's record carries `other: true`.
-  - A downgrade keeps `n` unchanged. The block's own record is then shown
-    by the older UI with the label as its coin.
-- **Its status** (pending, confirmed, orphaned, unknown) is judged only
-  on work of the same class (`miner::watch_block` keys the tip with
-  `coin::block_coin`), so BTC work never confirms or orphans a BCH block.
+  - A downgrade keeps `n` unchanged, and older firmware drops `o` the
+    next time it writes a block (it does not know the field; unknown
+    fields are not refused, so the records still read). If `n` > 0, the
+    older UI shows an other-chain last block as a normal block with the
+    label as its coin.
+  - A label may stand for several chains (`BCH/BSV/XEC`, `DGB/QBIT`,
+    `?`), so an other-chain find is never dropped for its height, only
+    for a parent already recorded.
+- **Its status** stays `unknown`: `miner::watch_block` does not judge an
+  other-chain block, because the pool's tip under the same label may be
+  another chain's. Coin blocks are judged only on work of the same coin
+  (`coin::block_coin` keys the tip), so BTC work never confirms or
+  orphans a BCH block. A find on Bitcoin work is kept under `BTC` even
+  when another listed coin is set.
 - **Event**: `block_other` (height, chain), in place of `block_found`.
 - **Discord**: "⚠️ block on another chain (BCH/BSV/XEC) at height …: the
-  pool sent work that is not for the coin set, this is not a Bitcoin
-  block". There is no confetti emoji and no network difficulty of
+  pool sent work that is not for the coin set, this is not a block of that
+  coin". There is no confetti emoji and no network difficulty of
   whatever job is current.
 - **API**: `lastBlock.otherChain`, `otherChainBlocksTotal` (stored) and
   `otherChainFound` (RAM, like `blockFound`). `blocksFoundTotal` and
@@ -328,7 +345,7 @@ block there.
   when. One request per block is a clear pattern. A home-run Fulcrum
   server avoids this.
 
-**Decision for Oliver:** which explorers to use, per chain. Candidates
+**Open decision for the maintainer:** which explorers to use, per chain. Candidates
 are Blockchair (one API for four chains, rate-limited, a company in
 Switzerland), WhatsOnChain (BSV), Chronik (eCash, run by the eCash
 project), or only a user-entered URL (a Fulcrum or own explorer). Also
@@ -341,18 +358,19 @@ whether the switch belongs on the Pool page or in Settings → Privacy.
   would fix this; it was not in the scope.
 - **FIX's coinbase** (segwit or not) is unknown. FIX fits any class that
   is not Bitcoin until someone with a FixedCoin job checks.
-- **Test networks**: with the coin set to BTC, testnet4 or regtest work
-  is "not Bitcoin". Their blocks show as blocks on another chain
-  (`DGB/QBIT`). That is true for mainnet Bitcoin, but the label is
-  imprecise. Set "Other: TBTC" for a test network.
+- **Test networks** on a pool account (the worker name is not an
+  address, so the coinbase does not show a test address): testnet4 or
+  regtest work is then "not Bitcoin", and a block shows as a block on
+  another chain (`DGB/QBIT`). Set "Other: TBTC" for such a setup.
 - **Translations**: the strings in ES, FR, IT, PT, JA and ZH (web UI) and
   ES, FR, IT, PT (display) were written without a native-speaker
   review, which `tools/i18n-apply.py` asks for.
 - **Device test** by WarpAxe #2:
   - the display demo `otherblock` on an LCD and an OLED board;
   - the dashboard against a pool that sends another chain's work (for
-    example a local ckpool on testnet4 with the coin set to BTC, which
-    gives `segwit`);
+    example a local ckpool on testnet4 with the coin set to BTC: with a
+    `tb1…` worker it must read `btc`, with a plain account name
+    `segwit`);
   - a downgrade to v0.1.53 with a stored other-chain block.
 - **Manual and README**: the coin select, the banner and the new API
   fields still need to go into the manual at the cut.

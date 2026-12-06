@@ -252,8 +252,10 @@ static NOTIFY: Mutex<Option<(Feed, u64, u64, f64, Seen)>> = Mutex::new(None);
 /// dropped and counted instead of sent (device test 2026-11-22: 1 reject
 /// after a V2 → V1 switch, 9 during a session without a job yet).
 /// Each id with the pool difficulty its notify came under
-/// ([`share_difficulty`]) and what its notify was for ([`job_seen`]).
-static SESSION_JOBS: Mutex<std::collections::VecDeque<(String, f64, Seen)>> =
+/// ([`share_difficulty`]), what its notify was for ([`job_seen`]) and
+/// its nbits (so a stale find whose id the new session reuses is not
+/// taken for the new job).
+static SESSION_JOBS: Mutex<std::collections::VecDeque<(String, f64, Seen, u32)>> =
     Mutex::new(std::collections::VecDeque::new());
 const SESSION_JOBS_MAX: usize = 64;
 /// Shares dropped because their job came from an earlier session
@@ -339,20 +341,24 @@ pub fn next_job() -> Option<(Job, u64, u64)> {
     }?;
     {
         let mut ids = SESSION_JOBS.lock().unwrap();
-        if ids.back().map(|(id, _, _)| id) != Some(&job.job_id) {
+        if let Some(last) = ids.back_mut().filter(|(id, _, _, _)| *id == job.job_id) {
+            // The same notify again: what it is for may have changed.
+            last.2 = *seen;
+            last.3 = job.nbits;
+        } else {
             // A pool that sends an earlier id again moves it to the back,
             // so the cap drops the ids not used for longest. It keeps the
             // higher of its two difficulties: either may be the one the
             // pool judges its shares on.
             let mut d = *diff;
-            if let Some(i) = ids.iter().position(|(id, _, _)| *id == job.job_id) {
-                if let Some((_, old, _)) = ids.remove(i) {
+            if let Some(i) = ids.iter().position(|(id, _, _, _)| *id == job.job_id) {
+                if let Some((_, old, _, _)) = ids.remove(i) {
                     d = d.max(old);
                 }
             } else if ids.len() >= SESSION_JOBS_MAX {
                 ids.pop_front();
             }
-            ids.push_back((job.job_id.clone(), d, *seen));
+            ids.push_back((job.job_id.clone(), d, *seen, job.nbits));
         }
     }
     Some((job, *seq, *clean_seq))
@@ -372,15 +378,16 @@ pub fn tip() -> Option<([u8; 32], u64, Seen)> {
 }
 
 /// What the notify of `job_id` was for (docs/26). A job not on record
-/// (an earlier session's) goes by its difficulty `nbits` alone.
+/// (an earlier session's, or one whose id the new session reuses with
+/// other nbits) goes by its difficulty `nbits` alone.
 pub fn job_seen(job_id: &str, nbits: u32) -> Seen {
     let on_record = SESSION_JOBS
         .lock()
         .unwrap()
         .iter()
         .rev()
-        .find(|(id, _, _)| id == job_id)
-        .map(|(_, _, s)| *s);
+        .find(|(id, _, _, n)| id == job_id && *n == nbits)
+        .map(|(_, _, s, _)| *s);
     on_record.unwrap_or_else(|| {
         let d = coinbase::nbits_difficulty(nbits);
         if !(d.is_finite() && d > 0.0) {
@@ -481,8 +488,8 @@ pub fn share_difficulty(job_id: &str) -> f64 {
         .unwrap()
         .iter()
         .rev()
-        .find(|(id, _, _)| id == job_id)
-        .map(|(_, d, _)| *d);
+        .find(|(id, _, _, _)| id == job_id)
+        .map(|(_, d, _, _)| *d);
     warpaxe_stratum::job::share_floor(at_job, now)
 }
 
@@ -491,7 +498,7 @@ pub fn submit(job: &Job, ntime: u32, nonce: u32, version_bits: u32, block: bool)
     // A block candidate always goes out: a pool that kept the job (same
     // extranonce1 after a quick reconnect) may still take it, and a
     // stale reject costs nothing next to a block lost.
-    if !block && !SESSION_JOBS.lock().unwrap().iter().any(|(id, _, _)| *id == job.job_id) {
+    if !block && !SESSION_JOBS.lock().unwrap().iter().any(|(id, _, _, _)| *id == job.job_id) {
         let n = OLD_SESSION_SHARES.fetch_add(1, Ordering::Relaxed) + 1;
         log::info!(
             "stratum: share for job {} from an earlier session dropped, not sent ({n} so far)",
@@ -1842,6 +1849,13 @@ impl Drop for SenderGuard {
         *SUBMIT.lock().unwrap() = None;
         *NOTIFY.lock().unwrap() = None;
         SESSION_JOBS.lock().unwrap().clear();
+        // No pool, no work to judge: the displays and the Pool card stop
+        // showing the last session's coin check.
+        update(|st| {
+            st.coin_seen = "";
+            st.coin_seen_label = "";
+            st.coin_check = "";
+        });
     }
 }
 

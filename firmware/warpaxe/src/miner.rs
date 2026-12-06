@@ -501,6 +501,11 @@ pub fn watch_block() {
     ) else {
         return;
     };
+    // An other-chain block's label may stand for several chains: the
+    // pool's tip cannot tell whether it was orphaned (docs/26).
+    if b.other {
+        return;
+    }
     let ticker = config::with(|c| c.coin_ticker.clone());
     if b.coin != coin::block_coin(&ticker, tip.2) {
         return;

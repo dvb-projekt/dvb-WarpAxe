@@ -205,6 +205,7 @@ pub fn payout(head: &[u8], extranonce_len: usize, tail: &[u8], user: &str) -> Op
         };
         p.outputs.push(Output { value, address });
     }
+    p.marks.test_net = p.user > 0 && wallet.as_ref().and_then(Wallet::bitcoin) == Some(false);
     Some(p)
 }
 
@@ -834,6 +835,27 @@ mod tests {
         let w = Wallet::parse(&typed).unwrap();
         let other = h("76a914000000000000000000000000000000000000000088ac");
         assert!(w.label(&other).starts_with("ecash:q"));
+    }
+
+    #[test]
+    fn a_test_network_payout_marks_the_work_bitcoin() {
+        let hash: [u8; 20] = h(HASH).try_into().unwrap();
+        let (head, tail) = job_paying(&pkh());
+        // testnet / signet P2PKH ("m…"/"n…") paid: Bitcoin test work.
+        let tn = base58check(0x6f, &hash);
+        let p = payout(&head, 8, &tail, &format!("{tn}.rig")).unwrap();
+        assert!(p.user > 0 && p.marks.test_net);
+        // Mainnet paid, a DigiByte address paid, or a test address not
+        // paid: no mark.
+        for user in [base58check(0x00, &hash), base58check(0x1e, &hash)] {
+            assert!(
+                !payout(&head, 8, &tail, &user).unwrap().marks.test_net,
+                "{user}"
+            );
+        }
+        let other: [u8; 20] = [0x33; 20];
+        let p = payout(&head, 8, &tail, &base58check(0x6f, &other)).unwrap();
+        assert!(p.user == 0 && !p.marks.test_net);
     }
 
     #[test]

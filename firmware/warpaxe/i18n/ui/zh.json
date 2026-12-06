@@ -780,14 +780,14 @@
   "evd_cores_back": "芯片 {c}：全部 {of} 个核心组恢复活跃",
   "blk_other_total": "其他链 {n} 个",
   "blk_other_title": "其他链上的区块",
-  "blk_other_note": "币种设为 {coin}，但矿池下发了其他链的任务。这个份额只达到了那条链低得多的难度：它不是比特币区块，也不计入你的区块数。",
+  "blk_other_note": "币种设为 {coin}，但矿池下发了其他链的任务。这个份额只达到了那条链低得多的难度：它不是 {coin} 区块，与你的区块数分开计数。",
   "coin_not_btc": "不是比特币",
   "coin_other": "其他",
   "coin_other_ph": "代码，例如 NMC",
   "coin_line": "设置：{set} · 矿池下发：{got}",
   "coin_mm_title": "矿池下发了其他任务",
   "coin_mm_dash": "设置：{set} · 矿池下发的是 {got}。在这些任务上找到的区块属于其他链，不是 {set} 的区块。",
-  "evd_block_other": "在其他链（{chain}）上找到区块 {h}，不计数",
+  "evd_block_other": "在其他链（{chain}）上找到区块 {h}，单独计数",
   "evd_coin_mismatch": "矿池下发的任务不是 {want}（看起来是 {got}）",
   "evd_coin_match": "矿池的任务重新符合 {want}"
 }

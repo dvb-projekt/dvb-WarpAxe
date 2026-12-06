@@ -780,14 +780,14 @@
   "evd_cores_back": "chip {c}: los {of} grupos de núcleos vuelven a estar activos",
   "blk_other_total": "{n} en otras cadenas",
   "blk_other_title": "Bloque en otra cadena",
-  "blk_other_note": "El pool envió trabajo de otra cadena mientras la moneda está ajustada a {coin}. Este share alcanzó la dificultad mucho menor de esa cadena: no es un bloque de Bitcoin y no se cuenta entre tus bloques.",
+  "blk_other_note": "El pool envió trabajo de otra cadena mientras la moneda está ajustada a {coin}. Este share alcanzó la dificultad mucho menor de esa cadena: no es un bloque de {coin} y se cuenta aparte de tus bloques.",
   "coin_not_btc": "no es Bitcoin",
   "coin_other": "Otra",
   "coin_other_ph": "Símbolo, p. ej. NMC",
   "coin_line": "Ajustada: {set} · el pool envía: {got}",
   "coin_mm_title": "El pool envía otro trabajo",
   "coin_mm_dash": "Ajustada: {set} · el pool envía {got}. Un bloque sobre este trabajo es un bloque en otra cadena, no de {set}.",
-  "evd_block_other": "bloque {h} encontrado en otra cadena ({chain}), no contado",
+  "evd_block_other": "bloque {h} encontrado en otra cadena ({chain}), contado aparte",
   "evd_coin_mismatch": "el pool envía trabajo que no es {want} (parece {got})",
   "evd_coin_match": "el trabajo del pool vuelve a corresponder a {want}"
 }
