@@ -2,7 +2,8 @@
 
 Status: built on branch `claude/v0154-coin-check-fd0dd6` (cut from
 `feat/adaptive-ticket-mask` at 8a71728), for v0.1.54: **Bitcoin only**
-(decision of 6 Dec 2026, below). Host tests only. No device test yet.
+(decision of 6 Dec 2026, below). Host tests, and the device tests of 6 Dec
+(below, under Open points).
 
 ## The problem
 
@@ -318,13 +319,25 @@ UI's banner.
 - **Translations**: the strings in ES, FR, IT, PT, JA and ZH (web UI) and
   ES, FR, IT, PT (display) were written without a native-speaker
   review, which `tools/i18n-apply.py` asks for.
-- **Device test** by WarpAxe #2:
-  - the display demo `otherblock` on an LCD and an OLED board;
-  - the dashboard against a pool that sends work that is not Bitcoin
-    (for example a local ckpool on testnet4 with the coin set to BTC:
-    with a `tb1…` worker it must read `btc`, with a plain account name
-    `notbtc`);
-  - a fallback pool with another ticker (no check while on it);
-  - a downgrade to v0.1.53 with a stored block that is not Bitcoin.
+- **Device tests, 6 Dec 2026** (ba9ec71, on a T-Display-S3 devkit and a
+  Bitaxe Gamma):
+  - The display demo `otherblock` runs on the LCD (English) and the OLED
+    (German): the strike grows, then the ₿ wobbles.
+  - A Stratum V1 stub sent jobs at network difficulty 0.001 with the
+    coin set to BTC. With a plain account name the work read `notbtc` /
+    `mismatch`; the dashboard showed the hint and the banner, the LCD
+    its amber bar; the events `coin_mismatch` and `block_other` were
+    written; finds went to `lastOtherBlock`, the Bitcoin count stayed 0.
+  - The same stub at difficulty 1000, its coinbase paying the worker's
+    own `tb1…` address, read `btc` / `match`. WarpPool over SV2 read
+    `btc` / `match`.
+  - A downgrade to v0.1.53 with the stored record: it boots without a
+    core dump, `lastBlock` stays empty and the dashboard shows nothing
+    of it.
+  - Not tested on a device: a fallback pool with another ticker (host
+    tests only).
+  - Found: below difficulty 1 the event and the hint print the network
+    difficulty as "0" (SI formatting). Only regtest-like work gets
+    there; testnet4's minimum is 1. Cosmetic, left as is.
 - **Manual and README**: the fallback pool's coin, the banner and the new
   API fields still need to go into the manual at the cut.
