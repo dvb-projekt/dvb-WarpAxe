@@ -920,11 +920,12 @@ fn pool_refuse(v: &mut serde_json::Value) -> Option<String> {
     None
 }
 
-/// A coin ticker as the web UI shows it: upper case, 1–8 letters or
-/// digits; empty means the default, BTC.
 const FALLBACK_COIN_ERR: &str =
     "fallbackCoinTicker: empty (as the main pool) or 1 to 12 letters or digits";
 
+/// A coin ticker as stored (`warpaxe_stratum::coin::normalize`): a
+/// listed coin under its ticker, or 1 to 12 letters or digits in upper
+/// case; empty means the default, BTC.
 fn normalize_ticker(t: &str) -> Option<String> {
     use warpaxe_stratum::coin;
     // Names such as "Bitcoin Cash" map onto the list (docs/26); a

@@ -792,5 +792,6 @@
   "coin_mm_dash": "Impostata: {set} · il pool invia: {got}. Un blocco su questo lavoro è un blocco su un’altra catena, non di {set}.",
   "evd_block_other": "blocco {h} trovato su un’altra catena ({chain}), contato a parte",
   "evd_coin_mismatch": "il pool invia lavoro che non è {want} (sembra {got})",
+  "evd_coin_mismatch_q": "il pool invia lavoro che non è {want} (catena non riconoscibile)",
   "evd_coin_match": "il lavoro del pool corrisponde di nuovo a {want}"
 }

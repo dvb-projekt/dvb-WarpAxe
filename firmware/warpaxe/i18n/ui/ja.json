@@ -792,5 +792,6 @@
   "coin_mm_dash": "設定：{set} · プールのジョブ：{got}。このジョブで見つかったブロックは別チェーンのブロックで、{set} のブロックではありません。",
   "evd_block_other": "別チェーン（{chain}）でブロック {h} を発見、別にカウント",
   "evd_coin_mismatch": "プールが {want} ではないジョブを送信（{got} と思われる）",
+  "evd_coin_mismatch_q": "プールが {want} ではないジョブを送信（チェーンは判別できません）",
   "evd_coin_match": "プールのジョブが再び {want} に一致"
 }

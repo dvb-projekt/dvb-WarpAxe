@@ -56,7 +56,8 @@ enum Family {
     Cash,
     /// Low difficulty with a witness commitment.
     Segwit,
-    /// Low difficulty, either coinbase (FixedCoin: not known).
+    /// Low difficulty, either coinbase (FixedCoin: the commitment
+    /// depends on the pool).
     AnyAlt,
 }
 
@@ -148,7 +149,7 @@ pub fn normalize(ticker: &str) -> String {
 /// Bitcoin work is a Bitcoin block whatever is set); anything else as
 /// [`normalize`].
 pub fn normalize_fallback(ticker: &str) -> String {
-    if ticker.trim().is_empty() {
+    if !ticker.chars().any(char::is_alphanumeric) {
         String::new()
     } else {
         normalize(ticker)
@@ -522,6 +523,7 @@ mod tests {
         // Stored before v0.1.54: nothing, which follows the main pool.
         assert_eq!(normalize_fallback(""), "");
         assert_eq!(normalize_fallback("  "), "");
+        assert_eq!(normalize_fallback("-"), "", "no ticker in it: as the main pool");
         assert_eq!(normalize_fallback("bch"), "BCH");
         assert_eq!(normalize_fallback("eCash"), "XEC");
         assert_eq!(normalize_fallback("tbtc"), "TBTC");
@@ -573,8 +575,9 @@ mod tests {
     #[test]
     fn fixedcoin_jobs_fit_fix_with_or_without_a_commitment() {
         // FixedCoin at height 60,340 (6 Dec 2026, nbits 0x19232934, about
-        // 122 M): Mining-Dutch jobs pay one P2PKH output with no witness
-        // commitment, ckpool-based pools put one in.
+        // 122 M): Mining-Dutch jobs pay one P2PKH output and carry no
+        // witness commitment when the block has no witness transaction;
+        // ckpool-based pools always put one in.
         let fix = d(0x1923_2934);
         assert!(fix > 100e6 && fix < 150e6, "{fix}");
         let mut c = Classifier::new();

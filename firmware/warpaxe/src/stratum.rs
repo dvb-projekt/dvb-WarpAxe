@@ -404,10 +404,14 @@ pub fn job_seen(job_id: &str, nbits: u32) -> Seen {
 struct CoinWatch {
     classify: coin::Classifier,
     watch: coin::MismatchWatch,
+    /// The coin a told mismatch was against: its end names that coin,
+    /// also after a switch to a pool with another coin.
+    told: String,
 }
 static COIN: Mutex<CoinWatch> = Mutex::new(CoinWatch {
     classify: coin::Classifier::new(),
     watch: coin::MismatchWatch::new(),
+    told: String::new(),
 });
 
 /// The coin of the pool in use (`Config::pool_coin`): what its jobs
@@ -418,18 +422,28 @@ pub fn active_coin() -> String {
 }
 
 /// One job's class (its network difficulty and its coinbase's marks),
-/// checked against the coin of the pool in use; a mismatch starting or ending is an
-/// event (rate-limited, `coin::MISMATCH_EVENT_S`). From the stratum
+/// checked against the coin of the pool in use; a mismatch starting or
+/// ending is an event (rate-limited, `coin::MISMATCH_EVENT_S`). From the stratum
 /// threads: the event goes to the queue the main loop writes from.
 fn coin_job(net_diff: f64, marks: coin::Marks) -> Seen {
     let ticker = active_coin();
     let expected = coin::Coin::of(&ticker);
-    let (seen, check, tell) = {
+    let (seen, check, tell, was) = {
         let mut g = COIN.lock().unwrap();
         let seen = g.classify.job(net_diff, marks);
         let check = coin::check(expected, seen);
         let tell = g.watch.job(check, diag::uptime_s());
-        (seen, check, tell)
+        // The end names the coin the start was against (the pool in use
+        // may have changed since).
+        let was = match tell {
+            coin::Tell::Start => {
+                g.told = ticker.clone();
+                String::new()
+            }
+            coin::Tell::End => std::mem::take(&mut g.told),
+            coin::Tell::Nothing => String::new(),
+        };
+        (seen, check, tell, was)
     };
     match tell {
         coin::Tell::Start => {
@@ -444,8 +458,15 @@ fn coin_job(net_diff: f64, marks: coin::Marks) -> Seen {
             );
         }
         coin::Tell::End => {
-            log::info!("stratum: the pool's work fits {ticker} again");
-            crate::events::record("pool", warpaxe_diag::events::detail::coin_match(&ticker));
+            // After a switch to a pool with another coin, "fits X again"
+            // would name a coin that never mismatched: the pool switch's
+            // own event says what happened, the log says the rest.
+            if was.is_empty() || was == ticker {
+                log::info!("stratum: the pool's work fits {ticker} again");
+                crate::events::record("pool", warpaxe_diag::events::detail::coin_match(&ticker));
+            } else {
+                log::info!("stratum: no more work that is not {was}: the pool in use mines {ticker}");
+            }
         }
         coin::Tell::Nothing => {}
     }

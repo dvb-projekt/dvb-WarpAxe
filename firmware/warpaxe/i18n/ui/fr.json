@@ -792,5 +792,6 @@
   "coin_mm_dash": "Réglée : {set} · le pool envoie : {got}. Un bloc sur ce travail est un bloc sur une autre chaîne, pas un bloc {set}.",
   "evd_block_other": "bloc {h} trouvé sur une autre chaîne ({chain}), compté à part",
   "evd_coin_mismatch": "le pool envoie du travail qui n’est pas {want} (cela ressemble à {got})",
+  "evd_coin_mismatch_q": "le pool envoie du travail qui n’est pas {want} (chaîne impossible à déterminer)",
   "evd_coin_match": "le travail du pool correspond de nouveau à {want}"
 }
