@@ -260,7 +260,7 @@ shown as such.
 
 ## Cost
 
-- **Image**: +18.6 KB (below).
+- **Image**: +21.2 KB (below).
 - **RAM**: one `Seen` (1 byte) per notify and, with its nbits, per job
   id kept (64), the classifier (8 bytes), the mismatch watch (about
   24 bytes) and two `&'static str` in the stratum state.
@@ -276,14 +276,18 @@ printf and stack realign all pass), `espflash save-image`:
 | 8a71728 (v0.1.53 cut) | 2,987,408 B | 92,784 B |
 | 734230b (first offline version) | 3,008,224 B | 71,968 B |
 | cccf507 (Bitcoin only) | 3,006,032 B | 74,160 B |
-| difference to 8a71728 | +18,624 B | |
+| cbb2ff1 (with the audit fixes) | 3,008,624 B | 71,568 B |
+| difference to 8a71728 | +21,216 B | |
 
 Against 4dfd279, the offline version with the coin list and families
-before the lookup, the Bitcoin-only check is 8.6 KB smaller in the
-sections (`tools/image-breakdown.py`: 3,014,536 → 3,005,912 B). Most of
-it is the workspace crates' code (−3.1 KB) and Rust's Unicode case
-tables (−2.2 KB), which the ticker mapping's `to_uppercase` pulled in.
-Most of what remains is the two display screens and the web UI's banner.
+before the lookup, cccf507 was 8.6 KB smaller in the sections
+(`tools/image-breakdown.py`: 3,014,536 → 3,005,912 B): most of it the
+workspace crates' code (−3.1 KB) and Rust's Unicode case tables
+(−2.2 KB), which the ticker mapping's `to_uppercase` pulled in. The
+audit fixes (a record of its own for a block that is not Bitcoin, its
+own banner, the rise rule) added 2.6 KB back (3,008,496 B in the
+sections). Most of what remains is the two display screens and the web
+UI's banner.
 
 ## Open points
 
