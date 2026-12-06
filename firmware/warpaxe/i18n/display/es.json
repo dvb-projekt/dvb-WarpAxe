@@ -105,5 +105,9 @@
  "NO TIME YET": "SIN HORA",
  "Check NTP": "Revisar NTP",
  "Week": "Sem.",
- "Fee": "Comisión"
+ "Fee": "Comisión",
+ "OTHER CHAIN": "OTRA CADENA",
+ "not Bitcoin": "no es Bitcoin",
+ "Not counted as a block": "No se cuenta como bloque",
+ "Coin · pool sends": "Moneda · el pool envía"
 }

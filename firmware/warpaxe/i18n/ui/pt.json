@@ -502,7 +502,7 @@
   "cb_by_pool": "pago pelo pool",
   "cb_by_pool_s": "Seu nome de worker é uma conta do pool, não um endereço: um bloco encontrado vai para o pool, que paga você conforme o esquema dele.",
   "coinTicker": "Moeda",
-  "coin_s": "O ticker da moeda que este pool minera (BTC, BCH, FIX…). Só muda a unidade em que os valores aparecem.",
+  "coin_s": "A moeda que este pool minera. O minerador confere o trabalho do pool com ela: um bloco em trabalho de outra cadeia aparece como tal, nunca como bloco desta moeda. Também é a unidade dos valores. «Outra» não é conferida.",
   "pp_title": "Pools salvos",
   "pp_hint": "Dê um nome ao pool principal abaixo e salve-o; depois, volte para ele com um clique. Até 8; as senhas ficam no minerador.",
   "pp_name": "Nome",
@@ -777,5 +777,17 @@
   "cg_cell": "Grupo de núcleos {g}: {n} nonces",
   "cg_note": "Nonces por grupo de núcleos desde a inicialização dos chips; quanto mais claro, mais nonces; amarelo, muito abaixo da média do chip; vermelho, nenhum. A verificação acima avalia uma janela quando cada grupo já deveria ter 20 nonces: um grupo sem nenhum nela parou.",
   "evd_cores_silent": "chip {c}: sem nonces de {n} dos seus grupos de núcleos (grupos {g})",
-  "evd_cores_back": "chip {c}: todos os {of} grupos de núcleos ativos novamente"
+  "evd_cores_back": "chip {c}: todos os {of} grupos de núcleos ativos novamente",
+  "blk_other_total": "{n} em outras cadeias",
+  "blk_other_title": "Bloco em outra cadeia",
+  "blk_other_note": "O pool enviou trabalho de outra cadeia enquanto a moeda configurada é {coin}. Este share atingiu a dificuldade muito menor dessa cadeia: não é um bloco de Bitcoin e não conta entre os seus blocos.",
+  "coin_not_btc": "não é Bitcoin",
+  "coin_other": "Outra",
+  "coin_other_ph": "Ticker, ex. NMC",
+  "coin_line": "Configurada: {set} · o pool envia: {got}",
+  "coin_mm_title": "O pool envia outro trabalho",
+  "coin_mm_dash": "Configurada: {set} · o pool envia {got}. Um bloco neste trabalho é um bloco em outra cadeia, não de {set}.",
+  "evd_block_other": "bloco {h} encontrado em outra cadeia ({chain}), não contado",
+  "evd_coin_mismatch": "o pool envia trabalho que não é {want} (parece {got})",
+  "evd_coin_match": "o trabalho do pool volta a corresponder a {want}"
 }

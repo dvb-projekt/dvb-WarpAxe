@@ -502,7 +502,7 @@
   "cb_by_pool": "pagato dal pool",
   "cb_by_pool_s": "Il nome del tuo worker è un account del pool, non un indirizzo: un blocco trovato va al pool, che ti paga secondo il proprio schema.",
   "coinTicker": "Moneta",
-  "coin_s": "Il simbolo della moneta minata da questo pool (BTC, BCH, FIX…). Cambia solo l’unità in cui sono mostrati gli importi.",
+  "coin_s": "La moneta che questo pool mina. Il miner confronta il lavoro del pool con essa: un blocco sul lavoro di un'altra catena viene mostrato come tale, mai come blocco di questa moneta. È anche l'unità degli importi. «Altra» non viene verificata.",
   "pp_title": "Pool salvati",
   "pp_hint": "Salva con un nome il pool principale qui sotto e richiamalo con un clic. Fino a 8; le password restano sul miner.",
   "pp_name": "Nome",
@@ -777,5 +777,17 @@
   "cg_cell": "Gruppo di core {g}: {n} nonce",
   "cg_note": "Nonce per gruppo di core dall’avvio dei chip; più è chiaro, più nonce; giallo molto sotto la media del chip, rosso nessuno. La verifica qui sopra valuta una finestra quando ogni gruppo avrebbe dovuto avere 20 nonce: un gruppo senza nonce in quella finestra si è fermato.",
   "evd_cores_silent": "chip {c}: nessun nonce da {n} dei suoi gruppi di core (gruppi {g})",
-  "evd_cores_back": "chip {c}: tutti i {of} gruppi di core di nuovo attivi"
+  "evd_cores_back": "chip {c}: tutti i {of} gruppi di core di nuovo attivi",
+  "blk_other_total": "{n} su altre catene",
+  "blk_other_title": "Blocco su un'altra catena",
+  "blk_other_note": "Il pool ha inviato lavoro di un'altra catena mentre la moneta impostata è {coin}. Questo share ha raggiunto la difficoltà molto più bassa di quella catena: non è un blocco Bitcoin e non viene contato tra i tuoi blocchi.",
+  "coin_not_btc": "non Bitcoin",
+  "coin_other": "Altra",
+  "coin_other_ph": "Simbolo, es. NMC",
+  "coin_line": "Impostata: {set} · il pool invia: {got}",
+  "coin_mm_title": "Il pool invia altro lavoro",
+  "coin_mm_dash": "Impostata: {set} · il pool invia {got}. Un blocco su questo lavoro è un blocco su un'altra catena, non di {set}.",
+  "evd_block_other": "blocco {h} trovato su un'altra catena ({chain}), non contato",
+  "evd_coin_mismatch": "il pool invia lavoro che non è {want} (sembra {got})",
+  "evd_coin_match": "il lavoro del pool corrisponde di nuovo a {want}"
 }

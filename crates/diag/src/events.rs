@@ -398,6 +398,28 @@ pub mod detail {
         )
     }
 
+    /// A share met the target of a job that is not for the coin set
+    /// (docs/26): a block at this height on another chain, `chain` as
+    /// the job shows it (`BCH/BSV/XEC`, `XEC`, `DGB/QBIT`, `?`). Not
+    /// counted with the coin's blocks.
+    pub fn block_other(height: u64, chain: &str) -> Detail {
+        coded(
+            "block_other",
+            &[("h", Value::from(height)), ("chain", name(chain))],
+        )
+    }
+
+    /// The pool's jobs stopped fitting the coin set (docs/26): `want`
+    /// the coin set, `got` what the jobs look like.
+    pub fn coin_mismatch(want: &str, got: &str) -> Detail {
+        coded("coin_mismatch", &[("want", name(want)), ("got", name(got))])
+    }
+
+    /// The pool's jobs fit the coin set again.
+    pub fn coin_match(want: &str) -> Detail {
+        coded("coin_match", &[("want", name(want))])
+    }
+
     /// The pool's next work builds on the block found at this height.
     pub fn block_confirmed(height: u64) -> Detail {
         coded("block_confirmed", &[("h", Value::from(height))])
@@ -828,6 +850,9 @@ pub const CODES: &[&str] = &[
     "block_confirmed",
     "block_orphaned",
     "block_unknown",
+    "block_other",
+    "coin_mismatch",
+    "coin_match",
     "pool_fallback",
     "pool_held_cert",
     "pool_back",
@@ -937,6 +962,17 @@ pub fn english(c: &str, p: &Map<String, Value>) -> Option<String> {
             "block {} orphaned: the work for the next height builds on another block",
             g("h")
         ),
+        "block_other" => format!(
+            "block {} found on another chain ({}): not a block of the coin set, not counted",
+            g("h"),
+            g("chain")
+        ),
+        "coin_mismatch" => format!(
+            "the pool sends work that is not {} (it looks like {})",
+            g("want"),
+            g("got")
+        ),
+        "coin_match" => format!("the pool's work fits {} again", g("want")),
         "pool_fallback" => format!("main pool failed {} times, on the fallback", g("n")),
         "pool_held_cert" => {
             "main pool certificate refused, staying on it because the fallback is unencrypted on a public host".into()
@@ -1367,6 +1403,15 @@ mod tests {
             ),
             (detail::cores_back(1, 128), "chip 1: all 128 core groups active again"),
             (detail::block_found(54110, "FIX"), "block 54110 found (FIX)"),
+            (
+                detail::block_other(204_400, "DGB/QBIT"),
+                "block 204400 found on another chain (DGB/QBIT): not a block of the coin set, not counted",
+            ),
+            (
+                detail::coin_mismatch("BTC", "BCH/BSV/XEC"),
+                "the pool sends work that is not BTC (it looks like BCH/BSV/XEC)",
+            ),
+            (detail::coin_match("BTC"), "the pool's work fits BTC again"),
             (
                 detail::block_confirmed(54110),
                 "block 54110 confirmed: the pool's next work builds on it",

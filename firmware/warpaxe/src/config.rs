@@ -94,8 +94,12 @@ pub struct Config {
     /// dashboard. Off by default; `hashrateMonitor` is in the API either way.
     #[serde(rename = "showHashCounters")]
     pub show_hash_counters: bool,
-    /// The coin the main pool mines, as its ticker (BTC, BCH, FIX …):
-    /// only the unit the web UI writes the coinbase amounts in.
+    /// The coin the main pool mines, as its ticker: one of the list
+    /// (BTC, BCH, BSV, XEC, DGB, FIX) or one typed by hand
+    /// (`warpaxe_stratum::coin::normalize`). The unit the web UI writes
+    /// the coinbase amounts in, and what the pool's jobs are checked
+    /// against (docs/26): a block on a job that does not fit it is a
+    /// block on another chain.
     #[serde(rename = "coinTicker")]
     pub coin_ticker: String,
     /// Currency of that price (a key of mempool.space `/api/v1/prices`).
@@ -447,6 +451,14 @@ pub fn init(part: EspDefaultNvsPartition) -> anyhow::Result<()> {
         log::warn!("config: staticIpv4 too long, cleared (static IPv4 off)");
         cfg.static_ipv4.clear();
     }
+    // The coin onto the list of v0.1.54 (docs/26): `bch`, `eCash`, an
+    // empty field … become their ticker; one typed by hand stays as
+    // "Other". In RAM; stored with the next save.
+    let coin = warpaxe_stratum::coin::normalize(&cfg.coin_ticker);
+    if coin != cfg.coin_ticker {
+        log::info!("config: coinTicker {:?} read as {coin}", cfg.coin_ticker);
+        cfg.coin_ticker = coin;
+    }
     log::info!(
         "config: hostname={} wifi={:?} pool={}:{}",
         cfg.hostname,
@@ -601,10 +613,21 @@ pub fn raise_best_diff_f(diff: f64) {
 /// count after a downgrade.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Blocks {
+    /// Blocks of the coin set (all of them before v0.1.54).
     pub n: u32,
     pub h: u64,
     pub t: u64,
+    /// The coin it was kept under: the ticker set, or for a block on
+    /// another chain that chain's label (`warpaxe_stratum::coin::block_coin`).
     pub coin: String,
+    /// Blocks on another chain than the coin set (docs/26), not in `n`.
+    /// Written only once there is one, so an older firmware's record is
+    /// unchanged.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub o: u32,
+    /// The last block is one of those. From [`BlockInfo`].
+    #[serde(skip)]
+    pub other: bool,
     /// The block's hash, hex, as explorers show it; empty for a block
     /// found before v0.1.42. From [`BlockInfo`], not part of this record.
     #[serde(skip)]
@@ -630,6 +653,12 @@ struct BlockInfo {
     hash: String,
     prev: String,
     status: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    other: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 static BLOCKS: Mutex<Option<Blocks>> = Mutex::new(None);
@@ -653,41 +682,55 @@ fn blocks_from(count: Option<&str>, info: Option<&str>) -> Option<Blocks> {
             b.hash = i.hash;
             b.prev = i.prev;
             b.status = i.status;
+            b.other = i.other;
         }
     }
     Some(b)
 }
 
 /// Count a found block and store it with its hash and its parent's
-/// (hex, as explorers show them), pending: two writes. `false`, and
+/// (hex, as explorers show them), pending: two writes. `coin` is what
+/// it is kept under (`warpaxe_stratum::coin::block_coin`); `other` a
+/// block on another chain, counted apart from the coin's. `false`, and
 /// nothing written or counted, for a find that is a block already on
 /// record or a leftover of one (`warpaxe_stratum::block::repeats`): on
 /// a chain at minimum difficulty (testnet4, regtest) every nonce meets
 /// the target, hundreds a second, also for the job before the block
 /// just found. From a thread with an internal stack (the miner loops,
 /// like `raise_best_diff`).
-pub fn record_block(height: u64, unix: u64, hash: &str, prev: &str) -> bool {
-    let coin = get().coin_ticker;
+pub fn record_block(
+    height: u64,
+    unix: u64,
+    hash: &str,
+    prev: &str,
+    coin: &str,
+    other: bool,
+) -> bool {
     let b = {
         let mut g = BLOCKS.lock().unwrap();
         let b = g.get_or_insert_with(Blocks::default);
         let mut recent = RECENT_PARENTS.lock().unwrap();
-        let last = (b.n > 0).then(|| block::OnRecord {
+        let last = (b.n > 0 || b.o > 0).then(|| block::OnRecord {
             height: b.h,
             coin: &b.coin,
             prev: &b.prev,
             has_hash: !b.hash.is_empty(),
             orphaned: b.status == "orphaned",
         });
-        if block::repeats(last.as_ref(), &recent, height, &coin, prev) {
+        if block::repeats(last.as_ref(), &recent, height, coin, prev) {
             return false;
         }
         block::remember_parent(&mut recent, prev);
         drop(recent);
-        b.n += 1;
+        if other {
+            b.o = b.o.saturating_add(1);
+        } else {
+            b.n += 1;
+        }
         b.h = height;
         b.t = unix;
-        b.coin = coin;
+        b.coin = coin.into();
+        b.other = other;
         b.hash = hash.into();
         b.prev = prev.into();
         b.status = "pending".into();
@@ -727,6 +770,7 @@ fn store_block_info(b: &Blocks) {
         hash: b.hash.clone(),
         prev: b.prev.clone(),
         status: b.status.clone(),
+        other: b.other,
     };
     if let Ok(json) = serde_json::to_string(&info) {
         nvs_store(BLOCK_INFO_KEY, &json);
@@ -1649,6 +1693,7 @@ pub fn patch(v: &serde_json::Value) -> anyhow::Result<Config> {
         cfg.static_settings()
             .map_err(|e| anyhow::anyhow!(e.text()))?;
     }
+    cfg.coin_ticker = warpaxe_stratum::coin::normalize(&cfg.coin_ticker);
     if cfg.payout_max_fee > warpaxe_stratum::payout_check::MAX_FEE_LIMIT {
         anyhow::bail!("payoutMaxFee is in tenths of a percent, 0 to 1000");
     }

@@ -703,14 +703,13 @@ fn found(job: &CpuJob, nonce: u32, hash: [u8; 32], from_hw: bool) {
     config::raise_best_diff(diff as u64);
     config::raise_best_diff_f(diff);
     if warpaxe_stratum::block::meets_target(&hash, job.job.nbits) {
-        let height = job.job.height;
-        let first = crate::miner::block_found(height, &hash, &job.job.prev_hash);
-        miner::update_state(|s| {
-            s.blocks_found += 1;
-            if first {
-                s.last_block = Some((height, diag::uptime_s()));
-            }
-        });
+        crate::miner::block_found(
+            &job.job.job_id,
+            job.job.nbits,
+            job.job.height,
+            &hash,
+            &job.job.prev_hash,
+        );
     }
 }
 

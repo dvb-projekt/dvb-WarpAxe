@@ -500,6 +500,7 @@ mod tests {
             user,
             own_address: true,
             bitcoin: true,
+            marks: crate::coin::Marks::default(),
         }
     }
 

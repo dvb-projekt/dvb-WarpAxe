@@ -34,7 +34,9 @@ const BLOCK_SHOW_S: u64 = 600;
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Event {
     Ota(Option<u8>),
-    Block(u64),
+    /// A block at this height; on another chain than the coin set
+    /// (docs/26) with that chain's label.
+    Block(u64, Option<&'static str>),
     Overheat,
     /// The chips are off: switched off by hand, or (`no_pool`) because
     /// no pool answers.
@@ -333,7 +335,7 @@ impl Ui {
         if self.night {
             return;
         }
-        if let Some(Event::Block(h)) = self.event {
+        if let Some(Event::Block(h, _)) = self.event {
             self.acked_block = Some(h);
             *display::DEMO.lock().unwrap() = None;
             return;
@@ -368,7 +370,7 @@ impl Ui {
     pub fn alert(&self) -> bool {
         matches!(
             self.current_event(),
-            Some(Event::Block(_) | Event::Overheat | Event::Ota(_) | Event::SelfTest(_))
+            Some(Event::Block(..) | Event::Overheat | Event::Ota(_) | Event::SelfTest(_))
         )
     }
 
@@ -377,7 +379,11 @@ impl Ui {
         if let Some((ev, until)) = display::DEMO.lock().unwrap().clone() {
             if now < until {
                 return Some(match ev.as_str() {
-                    "block" => Event::Block(stratum::state().block_height.max(1)),
+                    "block" => Event::Block(stratum::state().block_height.max(1), None),
+                    "otherblock" => Event::Block(
+                        stratum::state().block_height.max(1),
+                        Some(warpaxe_stratum::coin::Seen::Cash.label()),
+                    ),
                     "overheat" => Event::Overheat,
                     "off" => Event::ChipsOff { no_pool: false },
                     "nopool" => Event::ChipsOff { no_pool: true },
@@ -390,9 +396,10 @@ impl Ui {
             1 => return Some(Event::Ota(None)),
             v => return Some(Event::Ota(Some(v - 2))),
         }
-        if let Some((height, at)) = miner::state().last_block {
+        let m = miner::state();
+        if let Some((height, at)) = m.last_block {
             if now.saturating_sub(at) < BLOCK_SHOW_S && self.acked_block != Some(height) {
-                return Some(Event::Block(height));
+                return Some(Event::Block(height, m.last_block_other));
             }
         }
         if board::overheat() {
@@ -426,7 +433,8 @@ impl Ui {
     pub fn frame(&mut self, d: &mut Display) -> Duration {
         let ev = self.current_event();
         if ev != self.event {
-            if matches!(ev, Some(Event::Block(_))) && !matches!(self.event, Some(Event::Block(_))) {
+            if matches!(ev, Some(Event::Block(..))) && !matches!(self.event, Some(Event::Block(..)))
+            {
                 self.stars.clear();
                 display::touch();
             }
@@ -461,8 +469,12 @@ impl Ui {
         }
         let t = self.event_t0.elapsed().as_secs_f32();
         let next = match self.event {
-            Some(Event::Block(h)) => {
+            Some(Event::Block(h, None)) => {
                 self.block_found(&mut l.canvas(), h, t);
+                Duration::from_millis(40)
+            }
+            Some(Event::Block(h, Some(chain))) => {
+                other_block(&mut l.canvas(), h, chain, t);
                 Duration::from_millis(40)
             }
             Some(ev) => {
@@ -490,6 +502,11 @@ impl Ui {
                     "log" => log_page(&mut c, pos, n),
                     "clock" => clock_page(&mut c, pos, n),
                     _ => cockpit(&mut c, pos, n),
+                }
+                // The pool's work does not fit the coin set (docs/26):
+                // an amber bar along the bottom of every page.
+                if stratum::state().coin_check == "mismatch" {
+                    c.rect(0, H - 3, W, 3, gfx::WARN, 255);
                 }
                 Duration::from_millis(500)
             }
@@ -1857,7 +1874,16 @@ fn pool(c: &mut Canvas, pos: usize, total: usize) {
     } else {
         &cfg.stratum_user
     };
-    c.text(&MONO9, 12, 62, gfx::MUTE, &short_worker(user), Align::Left);
+    let ww = c.text(&MONO9, 12, 62, gfx::MUTE, &short_worker(user), Align::Left);
+    // The pool's tag beside the worker, as much as fits.
+    if !st.scriptsig.is_empty() {
+        let room = 308 - (12 + ww + 12);
+        let mut tag: String = st.scriptsig.clone();
+        while !tag.is_empty() && MONO9.width(&tag) > room {
+            tag.pop();
+        }
+        c.text(&MONO9, 308, 62, gfx::DIM, &tag, Align::Right);
+    }
     kv(
         c,
         "Shares",
@@ -1910,16 +1936,23 @@ fn pool(c: &mut Canvas, pos: usize, total: usize) {
         12,
         308,
     );
+    // The coin set against what the pool's work looks like (docs/26):
+    // amber when they do not fit, grey when it cannot be told.
+    let got = match st.coin_seen_label {
+        "" => "–",
+        "?" => l("not Bitcoin", "kein Bitcoin"),
+        x => x,
+    };
     kv(
         c,
-        "Scriptsig",
-        &if st.scriptsig.is_empty() {
-            "–".into()
-        } else {
-            st.scriptsig.clone()
-        },
+        l("Coin · pool sends", "Coin · Pool schickt"),
+        &format!("{} · {got}", cfg.coin_ticker),
         132,
-        gfx::MUTE,
+        match st.coin_check {
+            "mismatch" => gfx::WARN,
+            "match" => gfx::FG,
+            _ => gfx::MUTE,
+        },
         12,
         308,
     );
@@ -2440,11 +2473,192 @@ fn event_screen(c: &mut Canvas, ev: Event, t: f32) {
                 W - 16,
             );
         }
-        Event::Block(_) => {}
+        Event::Block(..) => {}
     }
 }
 
+/// The ₿ of [`other_block`], drawn with lines (the display fonts have
+/// no ₿): the letter's strokes as polylines around (0, 0) in units of
+/// the coin's radius, turned by `turn` radians.
+fn btc_mark(c: &mut Canvas, cx: f32, cy: f32, r: f32, turn: f32) {
+    c.disc(cx, cy, r, gfx::BTC, 255);
+    let (sn, cs) = turn.sin_cos();
+    let at = |x: f32, y: f32| (cx + (x * cs - y * sn) * r, cy + (x * sn + y * cs) * r);
+    // A bowl: from the stem out, a half circle down, back to the stem.
+    let bowl = |y0: f32, y1: f32, reach: f32| -> Vec<(f32, f32)> {
+        let (mid, rad) = ((y0 + y1) / 2.0, (y1 - y0) / 2.0);
+        let mut p = vec![(-0.28, y0), (reach - rad, y0)];
+        for k in 0..=8 {
+            let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 8.0;
+            p.push((reach - rad + rad * a.cos(), mid + rad * a.sin()));
+        }
+        p.push((-0.28, y1));
+        p
+    };
+    let strokes: [Vec<(f32, f32)>; 7] = [
+        vec![(-0.28, -0.5), (-0.28, 0.5)],
+        bowl(-0.5, -0.02, 0.3),
+        bowl(-0.02, 0.5, 0.38),
+        vec![(-0.1, -0.68), (-0.1, -0.5)],
+        vec![(0.1, -0.68), (0.1, -0.5)],
+        vec![(-0.1, 0.5), (-0.1, 0.68)],
+        vec![(0.1, 0.5), (0.1, 0.68)],
+    ];
+    let w = (r / 14.0).max(1.0);
+    for s in &strokes {
+        for seg in s.windows(2) {
+            let (a, b) = (at(seg[0].0, seg[0].1), at(seg[1].0, seg[1].1));
+            // Thick: the line and its neighbours.
+            let mut o = -w;
+            while o <= w + 0.01 {
+                c.line(a.0 + o, a.1, b.0 + o, b.1, gfx::WHITE, 255);
+                c.line(a.0, a.1 + o, b.0, b.1 + o, gfx::WHITE, 255);
+                o += 0.5;
+            }
+        }
+    }
+}
+
+/// A block on another chain (docs/26), instead of the warp jump: the ₿
+/// is struck through in red, wobbles briefly and stays struck; the news
+/// beside it, neutral, with a red "not Bitcoin".
+fn other_block(c: &mut Canvas, height: u64, chain: &str, t: f32) {
+    c.fill(gfx::VOID);
+    let (cx, cy, r) = (66.0, 76.0, 38.0);
+    // A short wobble once the strike is through: ±0.18 rad, dying out.
+    let turn = if (1.0..2.6).contains(&t) {
+        let k = (t - 1.0) / 1.6;
+        0.18 * (1.0 - k) * ((t - 1.0) * std::f32::consts::TAU * 2.5).sin()
+    } else {
+        0.0
+    };
+    btc_mark(c, cx, cy, r, turn);
+    // The strike grows from the lower left to the upper right.
+    let k = ((t - 0.3) / 0.6).clamp(0.0, 1.0);
+    if k > 0.0 {
+        let (x0, y0) = (cx - r * 0.95, cy + r * 0.95);
+        let (x1, y1) = (x0 + (2.0 * r * 0.95) * k, y0 - (2.0 * r * 0.95) * k);
+        let mut o = -3.0;
+        while o <= 3.0 {
+            c.line(x0 + o, y0, x1 + o, y1, gfx::ERR, 255);
+            o += 0.5;
+        }
+    }
+    let a = ((t - 0.2) / 0.5).clamp(0.0, 1.0);
+    let tx = 124;
+    let room = W - tx - 10;
+    let title = l("OTHER CHAIN", "ANDERE CHAIN");
+    let f: &gfx::font::Font = if TITLE.width(title) <= room {
+        &TITLE
+    } else {
+        &VAL16
+    };
+    let col = |base: u16| mix(base, gfx::VOID, (a * 255.0) as u8);
+    c.text(f, tx, 62, col(gfx::FG), title, Align::Left);
+    // The red chip: "not Bitcoin".
+    let chip = l("not Bitcoin", "kein Bitcoin");
+    let cw = LABEL11.width(chip) + 16;
+    c.rect(tx, 72, cw, 18, gfx::ERR, (a * 40.0) as u8);
+    for (x, y, w, h) in [
+        (tx, 72, cw, 1),
+        (tx, 89, cw, 1),
+        (tx, 72, 1, 18),
+        (tx + cw - 1, 72, 1, 18),
+    ] {
+        c.rect(x, y, w, h, gfx::ERR, (a * 200.0) as u8);
+    }
+    c.text(&LABEL11, tx + 8, 85, col(gfx::ERR), chip, Align::Left);
+    let chain = if chain == "?" { "–" } else { chain };
+    let sub = format!(
+        "{} {} · {chain}",
+        l("Block", "Block"),
+        num(height as f64, 0)
+    );
+    let sf: &gfx::font::Font = if VAL12.width(&sub) <= room {
+        &VAL12
+    } else {
+        &MONO9
+    };
+    c.text(sf, tx, 112, col(gfx::FG), &sub, Align::Left);
+    let note = l("Not counted as a block", "Nicht als Block gezählt");
+    c.text(&LABEL10, tx, 130, col(gfx::MUTE), note, Align::Left);
+    let hint = l("Press a key to close", "Zum Schließen Taste drücken");
+    fade_text(c, &LABEL11, W / 2, 160, gfx::MUTE, hint, a * 0.8);
+}
+
 // ------------------------------------------------------------------ OLED
+
+/// The OLED's ₿, 1 bit: a ring (radius 11.5 around (11.5, 11.5)) with the
+/// letter in it, 24 × 24. `#` is a lit pixel of the letter.
+const OLED_BTC: [&str; 15] = [
+    "..#..#.....",
+    "..#..#.....",
+    "#######....",
+    ".##....##..",
+    ".##.....##.",
+    ".##.....##.",
+    ".##....##..",
+    ".#######...",
+    ".##.....##.",
+    ".##......##",
+    ".##......##",
+    ".##.....##.",
+    "########...",
+    "..#..#.....",
+    "..#..#.....",
+];
+
+/// A block on another chain (docs/26): the ₿ on the left, struck
+/// through pixel by pixel, a wobble of ±2 px, and three short lines.
+fn oled_other_block(o: &mut Oled, height: u64, chain: &str, t: f32) {
+    let dx = if (1.3..2.5).contains(&t) {
+        (2.0 * ((t - 1.3) * std::f32::consts::TAU * 2.5).sin()).round() as i32
+    } else {
+        0
+    };
+    let (ox, oy) = (3 + dx, 4);
+    for k in 0..96 {
+        let a = k as f32 * std::f32::consts::TAU / 96.0;
+        o.pixel(
+            ox + (11.5 + 11.5 * a.cos()).round() as i32,
+            oy + (11.5 + 11.5 * a.sin()).round() as i32,
+            true,
+        );
+    }
+    for (row, line) in OLED_BTC.iter().enumerate() {
+        for (col, ch) in line.bytes().enumerate() {
+            if ch == b'#' {
+                o.pixel(ox + 7 + col as i32, oy + 4 + row as i32, true);
+            }
+        }
+    }
+    // The strike, lower left to upper right, two pixels wide, one more
+    // pixel every frame-slice until it is through.
+    let n = (((t - 0.2) / 0.9).clamp(0.0, 1.0) * 24.0) as i32;
+    for k in 0..n {
+        let (x, y) = (ox + k, oy + 23 - k);
+        o.pixel(x, y, true);
+        o.pixel(x + 1, y, true);
+    }
+    let chain = match chain {
+        "?" => oled_str(l("not Bitcoin", "kein Bitcoin")),
+        c => c.to_string(),
+    };
+    oled_text(o, 33, 1, &oled_str(l("OTHER CHAIN", "ANDERE CHAIN")));
+    oled_text(o, 33, 12, &format!("BLOCK {height}"));
+    let chain: String = chain.chars().take(15).collect();
+    oled_text(o, 33, 23, &chain);
+}
+
+/// The OLED's short word on the coin check (docs/26): `POOL BCH/BSV/XEC`
+/// while the pool's work does not fit the coin set (the 5×7 font has no
+/// `!` or `?`).
+fn oled_coin_line(st: &stratum::StratumState) -> Option<String> {
+    (st.coin_check == "mismatch").then(|| match st.coin_seen_label {
+        "?" | "" => "POOL NOT BTC".to_string(),
+        x => format!("POOL {x}"),
+    })
+}
 
 fn oled_text(o: &mut Oled, x: i32, y: i32, s: &str) {
     o.text(x.max(0) as usize, y.max(0) as usize, 1, s);
@@ -2504,6 +2718,10 @@ fn oled_slide(o: &mut Oled, name: &str) {
             ),
         };
         let a: String = a.chars().take(21).collect();
+        let b2 = match name {
+            "pool" | "block" => oled_coin_line(&st).unwrap_or(b2),
+            _ => b2,
+        };
         oled_center(o, 6, &a);
         oled_center(o, 19, &b2);
         return;
@@ -2548,7 +2766,8 @@ fn oled_slide(o: &mut Oled, name: &str) {
 fn oled_event(o: &mut Oled, ev: Event, t: f32, rng: &mut u32) {
     let blink = (t * 2.0) as i32 % 2 == 0;
     match ev {
-        Event::Block(h) => {
+        Event::Block(h, Some(chain)) => oled_other_block(o, h, chain, t),
+        Event::Block(h, None) => {
             // 1-bit warp: dots flying out of the centre.
             for _ in 0..40 {
                 *rng ^= *rng << 13;

@@ -502,7 +502,7 @@
   "cb_by_pool": "由矿池支付",
   "cb_by_pool_s": "你的矿工名是矿池账户，不是地址：找到的区块归矿池，矿池再按其规则向你支付。",
   "coinTicker": "币种",
-  "coin_s": "此矿池所挖币种的代码（BTC、BCH、FIX 等）。只改变金额显示的单位。",
+  "coin_s": "此矿池所挖的币种。矿机会据此核对矿池下发的任务：在其他链任务上找到的区块会如实显示，绝不会显示为此币种的区块。也是金额的单位。“其他”不做核对。",
   "pp_title": "已保存的矿池",
   "pp_hint": "将下方主矿池以名称保存，一键即可切换回来。最多 8 个；密码只保存在矿机上。",
   "pp_name": "名称",
@@ -777,5 +777,17 @@
   "cg_cell": "核心组 {g}：{n} 个 nonce",
   "cg_note": "芯片启动以来每个核心组的 nonce 数，越亮越多，黄色表示远低于芯片平均值，红色表示没有。上方的检查在每组本应收到 20 个 nonce 时判定一个窗口：窗口内没有 nonce 的核心组已停止工作。",
   "evd_cores_silent": "芯片 {c}：{n} 个核心组没有 nonce（核心组 {g}）",
-  "evd_cores_back": "芯片 {c}：全部 {of} 个核心组恢复活跃"
+  "evd_cores_back": "芯片 {c}：全部 {of} 个核心组恢复活跃",
+  "blk_other_total": "其他链 {n} 个",
+  "blk_other_title": "其他链上的区块",
+  "blk_other_note": "币种设为 {coin}，但矿池下发了其他链的任务。这个份额只达到了那条链低得多的难度：它不是比特币区块，也不计入你的区块数。",
+  "coin_not_btc": "不是比特币",
+  "coin_other": "其他",
+  "coin_other_ph": "代码，例如 NMC",
+  "coin_line": "设置：{set} · 矿池下发：{got}",
+  "coin_mm_title": "矿池下发了其他任务",
+  "coin_mm_dash": "设置：{set} · 矿池下发的是 {got}。在这些任务上找到的区块属于其他链，不是 {set} 的区块。",
+  "evd_block_other": "在其他链（{chain}）上找到区块 {h}，不计数",
+  "evd_coin_mismatch": "矿池下发的任务不是 {want}（看起来是 {got}）",
+  "evd_coin_match": "矿池的任务重新符合 {want}"
 }

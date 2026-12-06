@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod block;
+pub mod coin;
 pub mod coinbase;
 pub mod dial;
 pub mod gate;

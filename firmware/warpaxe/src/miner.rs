@@ -14,7 +14,7 @@ use warpaxe_chain::{
     LoneSilence, LoneVerdict, NonceWorth, Phase,
 };
 use warpaxe_stratum::job::hash_difficulty;
-use warpaxe_stratum::{block, sha256d, Job, WorkGate};
+use warpaxe_stratum::{block, coin, sha256d, Job, WorkGate};
 
 use crate::uart::ChipUart;
 use crate::{board, config, diag, stratum};
@@ -178,6 +178,12 @@ pub struct MinerState {
     /// The last recorded block's height and the uptime second it was
     /// found at.
     pub last_block: Option<(u64, u64)>,
+    /// That block is on another chain than the coin set (docs/26): the
+    /// chain's label (`warpaxe_stratum::coin::Seen::label`).
+    pub last_block_other: Option<&'static str>,
+    /// Nonces since boot that met the target of a job for another chain
+    /// (not in `blocks_found`).
+    pub other_chain_found: u32,
 }
 
 impl MinerState {
@@ -398,42 +404,72 @@ pub fn reg_scan() -> Option<RegScan> {
     REG_SCAN.lock().unwrap().clone()
 }
 
-/// A block: counted for good (the web UI's banner and all-time count)
-/// with its hash and its parent's (header byte order here, stored as
-/// explorers show them), and in the event log. From the mining threads,
-/// whose stacks are internal (an NVS write).
+/// A nonce met the target of its job's own nbits: counted in RAM every
+/// time, and once per block counted for good (the web UI's banner and
+/// all-time count) with its hash and its parent's (header byte order
+/// here, stored as explorers show them), and in the event log. From the
+/// mining threads, whose stacks are internal (an NVS write).
 ///
-/// `false`, and nothing stored, logged or put into the event log, for
-/// another nonce that meets the target on the parent of the block
-/// already recorded, or at its height unless that one was orphaned
-/// (`config::record_block`): at minimum difficulty that is every
-/// nonce.
-pub fn block_found(height: u64, hash: &[u8; 32], prev: &[u8; 32]) -> bool {
+/// A job that is not for the coin set (`warpaxe_stratum::coin`, docs/26:
+/// another chain's work on the connection) gives a block on that chain:
+/// recorded and shown as such, never as one of the coin's.
+///
+/// Nothing stored, logged or put into the event log for another nonce
+/// that meets the target on the parent of the block already recorded,
+/// or at its height unless that one was orphaned
+/// (`config::record_block`): at minimum difficulty that is every nonce.
+pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev: &[u8; 32]) {
+    let seen = stratum::job_seen(job_id, nbits);
+    let ticker = config::with(|c| c.coin_ticker.clone());
+    let other = coin::other_chain(coin::Coin::of(&ticker), seen);
+    let key = coin::block_coin(&ticker, seen);
     let hex = block::hash_hex(hash);
-    if !config::record_block(
+    let first = config::record_block(
         height,
         crate::clock::unix_now().unwrap_or(0),
         &hex,
         &block::hash_hex(prev),
-    ) {
-        return false;
-    }
-    log::warn!("miner: BLOCK FOUND at height {height} (hash {hex})");
-    let coin = config::get().coin_ticker;
-    crate::events::record(
-        "block",
-        warpaxe_diag::events::detail::block_found(height, &coin),
+        &key,
+        other,
     );
-    crate::alerts::block(height, hash_difficulty(hash), coin);
+    update_state(|s| {
+        if other {
+            s.other_chain_found = s.other_chain_found.saturating_add(1);
+        } else {
+            s.blocks_found += 1;
+        }
+        if first {
+            s.last_block = Some((height, diag::uptime_s()));
+            s.last_block_other = other.then_some(seen.label());
+        }
+    });
+    if !first {
+        return;
+    }
+    if other {
+        log::warn!(
+            "miner: block on another chain ({key}) at height {height} (hash {hex}): the job was not {ticker}"
+        );
+        crate::events::record(
+            "block",
+            warpaxe_diag::events::detail::block_other(height, &key),
+        );
+    } else {
+        log::warn!("miner: BLOCK FOUND at height {height} (hash {hex})");
+        crate::events::record(
+            "block",
+            warpaxe_diag::events::detail::block_found(height, &key),
+        );
+    }
+    crate::alerts::block(height, hash_difficulty(hash), key, other);
     // The watch looks at the newest work again, with this block in
     // hand (the CPU miner finds on another thread than it watches on).
     *WATCHED_TIP.lock().unwrap() = None;
-    true
 }
 
 /// What the block watch looked at last: the newest work's parent and
 /// height.
-static WATCHED_TIP: Mutex<Option<([u8; 32], u64)>> = Mutex::new(None);
+static WATCHED_TIP: Mutex<Option<([u8; 32], u64, coin::Seen)>> = Mutex::new(None);
 
 /// What became of the last found block, read from the work the pool
 /// sends (`warpaxe_stratum::block::judge`): confirmed when work builds
@@ -445,7 +481,8 @@ static WATCHED_TIP: Mutex<Option<([u8; 32], u64)>> = Mutex::new(None);
 /// mining loops, whose stacks are internal
 /// (a change is one NVS write and an event); nothing happens until the
 /// newest work's parent or height changes. Work for another coin (a
-/// pool switch, a fallback on another chain) says nothing.
+/// pool switch, a fallback on another chain, another chain's job on the
+/// same connection: `coin::block_coin` keys it apart) says nothing.
 pub fn watch_block() {
     let Some(tip) = stratum::tip() else {
         return;
@@ -464,7 +501,8 @@ pub fn watch_block() {
     ) else {
         return;
     };
-    if b.coin != config::get().coin_ticker {
+    let ticker = config::with(|c| c.coin_ticker.clone());
+    if b.coin != coin::block_coin(&ticker, tip.2) {
         return;
     }
     let Some(next) = block::judge(&hash, b.h, now, &tip.0, tip.1) else {
@@ -1133,16 +1171,7 @@ fn run(mut uart: ChipUart) {
                         // the header's own nbits, exactly (not the rounded
                         // network difficulty of whatever job is current).
                         if block::meets_target(&hash, job.nbits) {
-                            // Counted in RAM every time; stored, logged
-                            // and shown once per block.
-                            let height = job.height;
-                            let first = block_found(height, &hash, &job.prev_hash);
-                            update(|s| {
-                                s.blocks_found += 1;
-                                if first {
-                                    s.last_block = Some((height, diag::uptime_s()));
-                                }
-                            });
+                            block_found(&job.job_id, job.nbits, job.height, &hash, &job.prev_hash);
                         }
                     }
                     Event::Ready => {

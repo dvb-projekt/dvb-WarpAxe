@@ -105,5 +105,9 @@
  "NO TIME YET": "KEINE UHRZEIT",
  "Check NTP": "NTP prüfen",
  "Week": "KW",
- "Fee": "Gebühr"
+ "Fee": "Gebühr",
+ "OTHER CHAIN": "ANDERE CHAIN",
+ "not Bitcoin": "kein Bitcoin",
+ "Not counted as a block": "Nicht als Block gezählt",
+ "Coin · pool sends": "Coin · Pool schickt"
 }

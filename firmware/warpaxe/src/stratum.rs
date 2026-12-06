@@ -20,6 +20,7 @@ use warpaxe_stratum::message::{
 };
 use warpaxe_stratum::outage::{self, Change, PoolWatch};
 use warpaxe_stratum::{
+    coin::{self, Seen},
     coinbase, line, parse_line, payout, payout_check, Incoming, Job, Prepared, Session,
 };
 
@@ -158,6 +159,14 @@ pub struct StratumState {
     /// Neither the main nor (where one is set) the fallback pool
     /// answers: the chips are off until one sends work again.
     pub pools_unavailable: bool,
+    /// What the current job is for (`warpaxe_stratum::coin::Seen`):
+    /// empty before the first job.
+    pub coin_seen: &'static str,
+    /// Its label (`BTC`, `BCH/BSV/XEC`, …), as the displays show it.
+    pub coin_seen_label: &'static str,
+    /// The coin set against it: `match`, `mismatch`, `unknown`,
+    /// `unchecked` (docs/26).
+    pub coin_check: &'static str,
 }
 
 static STATE: Mutex<Option<StratumState>> = Mutex::new(None);
@@ -234,7 +243,7 @@ enum Outgoing {
 /// The newest work with its notify number, block-change number and the
 /// pool difficulty in force when it came, published together so the
 /// miner's view of them stays in step.
-static NOTIFY: Mutex<Option<(Feed, u64, u64, f64)>> = Mutex::new(None);
+static NOTIFY: Mutex<Option<(Feed, u64, u64, f64, Seen)>> = Mutex::new(None);
 /// The job ids the miner has taken from this session's work
 /// (`next_job`), newest last, at most [`SESSION_JOBS_MAX`]. Emptied when
 /// a session ends, with [`NOTIFY`]. A share for a job not in it was found
@@ -243,8 +252,8 @@ static NOTIFY: Mutex<Option<(Feed, u64, u64, f64)>> = Mutex::new(None);
 /// dropped and counted instead of sent (device test 2026-11-22: 1 reject
 /// after a V2 → V1 switch, 9 during a session without a job yet).
 /// Each id with the pool difficulty its notify came under
-/// ([`share_difficulty`]).
-static SESSION_JOBS: Mutex<std::collections::VecDeque<(String, f64)>> =
+/// ([`share_difficulty`]) and what its notify was for ([`job_seen`]).
+static SESSION_JOBS: Mutex<std::collections::VecDeque<(String, f64, Seen)>> =
     Mutex::new(std::collections::VecDeque::new());
 const SESSION_JOBS_MAX: usize = 64;
 /// Shares dropped because their job came from an earlier session
@@ -312,7 +321,7 @@ fn update(f: impl FnOnce(&mut StratumState)) {
 /// re-submitting work to the chips never repeats a nonce space.
 pub fn next_job() -> Option<(Job, u64, u64)> {
     let g = NOTIFY.lock().unwrap();
-    let (feed, seq, clean_seq, diff) = g.as_ref()?;
+    let (feed, seq, clean_seq, diff, seen) = g.as_ref()?;
     let size = match feed {
         Feed::V1(session, _) => session.extranonce2_size,
         Feed::V2(t) => t.extranonce2_size,
@@ -330,20 +339,20 @@ pub fn next_job() -> Option<(Job, u64, u64)> {
     }?;
     {
         let mut ids = SESSION_JOBS.lock().unwrap();
-        if ids.back().map(|(id, _)| id) != Some(&job.job_id) {
+        if ids.back().map(|(id, _, _)| id) != Some(&job.job_id) {
             // A pool that sends an earlier id again moves it to the back,
             // so the cap drops the ids not used for longest. It keeps the
             // higher of its two difficulties: either may be the one the
             // pool judges its shares on.
             let mut d = *diff;
-            if let Some(i) = ids.iter().position(|(id, _)| *id == job.job_id) {
-                if let Some((_, old)) = ids.remove(i) {
+            if let Some(i) = ids.iter().position(|(id, _, _)| *id == job.job_id) {
+                if let Some((_, old, _)) = ids.remove(i) {
                     d = d.max(old);
                 }
             } else if ids.len() >= SESSION_JOBS_MAX {
                 ids.pop_front();
             }
-            ids.push_back((job.job_id.clone(), d));
+            ids.push_back((job.job_id.clone(), d, *seen));
         }
     }
     Some((job, *seq, *clean_seq))
@@ -353,20 +362,92 @@ pub fn next_job() -> Option<(Job, u64, u64)> {
 /// byte order) and the height of the block it would be (0 = not
 /// readable). Both from the same notify, so a found block's status is
 /// never judged on a hash from one job and a height from another.
-pub fn tip() -> Option<([u8; 32], u64)> {
+pub fn tip() -> Option<([u8; 32], u64, Seen)> {
     let g = NOTIFY.lock().unwrap();
-    let (feed, _, _, _) = g.as_ref()?;
+    let (feed, _, _, _, seen) = g.as_ref()?;
     Some(match feed {
-        Feed::V1(_, prepared) => (*prepared.prev_hash(), prepared.height()),
-        Feed::V2(t) => (t.prev_hash, t.height()),
+        Feed::V1(_, prepared) => (*prepared.prev_hash(), prepared.height(), *seen),
+        Feed::V2(t) => (t.prev_hash, t.height(), *seen),
     })
+}
+
+/// What the notify of `job_id` was for (docs/26). A job not on record
+/// (an earlier session's) goes by its difficulty `nbits` alone.
+pub fn job_seen(job_id: &str, nbits: u32) -> Seen {
+    let on_record = SESSION_JOBS
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(id, _, _)| id == job_id)
+        .map(|(_, _, s)| *s);
+    on_record.unwrap_or_else(|| {
+        let d = coinbase::nbits_difficulty(nbits);
+        if !(d.is_finite() && d > 0.0) {
+            Seen::Unknown
+        } else if d >= coin::BTC_FLOOR {
+            Seen::Bitcoin
+        } else {
+            Seen::NotBitcoin
+        }
+    })
+}
+
+/// The coin check of the running connection (docs/26).
+struct CoinWatch {
+    classify: coin::Classifier,
+    watch: coin::MismatchWatch,
+}
+static COIN: Mutex<CoinWatch> = Mutex::new(CoinWatch {
+    classify: coin::Classifier::new(),
+    watch: coin::MismatchWatch::new(),
+});
+
+/// One job's class (its network difficulty and its coinbase's marks),
+/// checked against the coin set; a mismatch starting or ending is an
+/// event (rate-limited, `coin::MISMATCH_EVENT_S`). From the stratum
+/// threads: the event goes to the queue the main loop writes from.
+fn coin_job(net_diff: f64, marks: coin::Marks) -> Seen {
+    let ticker = config::with(|c| c.coin_ticker.clone());
+    let expected = coin::Coin::of(&ticker);
+    let (seen, check, tell) = {
+        let mut g = COIN.lock().unwrap();
+        let seen = g.classify.job(net_diff, marks);
+        let check = coin::check(expected, seen);
+        let tell = g.watch.job(check, diag::uptime_s());
+        (seen, check, tell)
+    };
+    match tell {
+        coin::Tell::Start => {
+            log::warn!(
+                "stratum: the pool sends work that is not {ticker} (difficulty {}, it looks like {})",
+                fmt_difficulty(net_diff),
+                seen.label()
+            );
+            crate::events::record(
+                "pool",
+                warpaxe_diag::events::detail::coin_mismatch(&ticker, seen.label()),
+            );
+        }
+        coin::Tell::End => {
+            log::info!("stratum: the pool's work fits {ticker} again");
+            crate::events::record("pool", warpaxe_diag::events::detail::coin_match(&ticker));
+        }
+        coin::Tell::Nothing => {}
+    }
+    update(|st| {
+        st.coin_seen = seen.word();
+        st.coin_seen_label = seen.label();
+        st.coin_check = check.word();
+    });
+    seen
 }
 
 /// Count a notify (and a block change), publish the work with those
 /// numbers. The miner compares the numbers it fetched with the work
 /// against the counters, so the order of the two writes no longer
 /// matters.
-fn publish(feed: Feed, clean: bool) {
+fn publish(feed: Feed, clean: bool, seen: Seen) {
     let (seq, clean_seq, diff) = {
         let mut g = STATE.lock().unwrap();
         let s = g.get_or_insert_with(StratumState::default);
@@ -383,7 +464,7 @@ fn publish(feed: Feed, clean: bool) {
         let diff = if DIFFICULTY_SET.load(Ordering::Relaxed) { s.difficulty } else { 0.0 };
         (s.jobs_received, s.clean_jobs, diff)
     };
-    *NOTIFY.lock().unwrap() = Some((feed, seq, clean_seq, diff));
+    *NOTIFY.lock().unwrap() = Some((feed, seq, clean_seq, diff, seen));
     // Work from a pool: it answers (and ends an outage).
     pools(|w, now| w.answered(now));
 }
@@ -400,8 +481,8 @@ pub fn share_difficulty(job_id: &str) -> f64 {
         .unwrap()
         .iter()
         .rev()
-        .find(|(id, _)| id == job_id)
-        .map(|(_, d)| *d);
+        .find(|(id, _, _)| id == job_id)
+        .map(|(_, d, _)| *d);
     warpaxe_stratum::job::share_floor(at_job, now)
 }
 
@@ -410,7 +491,7 @@ pub fn submit(job: &Job, ntime: u32, nonce: u32, version_bits: u32, block: bool)
     // A block candidate always goes out: a pool that kept the job (same
     // extranonce1 after a quick reconnect) may still take it, and a
     // stale reject costs nothing next to a block lost.
-    if !block && !SESSION_JOBS.lock().unwrap().iter().any(|(id, _)| *id == job.job_id) {
+    if !block && !SESSION_JOBS.lock().unwrap().iter().any(|(id, _, _)| *id == job.job_id) {
         let n = OLD_SESSION_SHARES.fetch_add(1, Ordering::Relaxed) + 1;
         log::info!(
             "stratum: share for job {} from an earlier session dropped, not sent ({n} so far)",
@@ -1008,6 +1089,8 @@ fn run() {
         // fallback session's link is registered, which none is here.
         BACK_TO_PRIMARY.store(false, Ordering::Relaxed);
         pay_session(on_fallback, &host, port, &user);
+        // The quarter rule counts per connection (docs/26).
+        COIN.lock().unwrap().classify = coin::Classifier::new();
         let result = match v2 {
             Some(v2) => session_v2_on_psram(host.clone(), port, user.clone(), v2, on_fallback),
             None => session(&host, port, tls, pin, &user, &pass, on_fallback),
@@ -1687,7 +1770,8 @@ fn session(
                     );
                 }
                 let prev = *prepared.prev_hash();
-                publish(Feed::V1(s.clone(), prepared), clean);
+                let seen = coin_job(net_diff, pay.as_ref().map(|p| p.marks).unwrap_or_default());
+                publish(Feed::V1(s.clone(), prepared), clean, seen);
                 if !clean
                     && first_job
                         .is_some_and(|t| warpaxe_stratum::stale::is_fresh(t.elapsed().as_secs()))
@@ -2186,7 +2270,8 @@ fn on_v2_event(ev: Event, user: &str, started: &Instant) -> anyhow::Result<()> {
                 log::info!("stratum: sv2 job {job_id} ntime {} clean {clean}", t.ntime);
             }
             let prev = t.prev_hash;
-            publish(Feed::V2(t), clean);
+            let seen = coin_job(net_diff, pay.as_ref().map(|p| p.marks).unwrap_or_default());
+            publish(Feed::V2(t), clean, seen);
             let verdict = pay_job(pay.as_ref(), &prev);
             update(|st| {
                 st.version_mask = mask;

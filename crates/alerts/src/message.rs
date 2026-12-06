@@ -66,8 +66,13 @@ pub enum Alert {
         height: u64,
         /// The hash's difficulty.
         diff: f64,
-        /// The coin's ticker; said only when not BTC.
+        /// The coin's ticker; said only when not BTC. For a block on
+        /// another chain the chain's label.
         coin: String,
+        /// A block on another chain than the coin set (docs/26): said
+        /// so, without confetti and without the network difficulty of
+        /// whatever job is current.
+        other: bool,
     },
     /// The main pool failed `fails` times: on the fallback.
     Fallback {
@@ -145,7 +150,22 @@ impl Alert {
             Alert::BestDiff { diff } => {
                 format!("⛏️ {h}: new best difficulty {}{net}", si(*diff))
             }
-            Alert::Block { height, diff, coin } => {
+            Alert::Block {
+                height,
+                diff,
+                coin,
+                other: true,
+            } => format!(
+                "⚠️ {h}: block on another chain ({}) at height {height}, difficulty {}: the pool sent work that is not for the coin set, this is not a Bitcoin block",
+                plain(coin, 12),
+                si(*diff)
+            ),
+            Alert::Block {
+                height,
+                diff,
+                coin,
+                other: false,
+            } => {
                 let coin = if coin.is_empty() || coin.eq_ignore_ascii_case("BTC") {
                     String::new()
                 } else {
@@ -323,6 +343,7 @@ mod tests {
                     height: 978_480,
                     diff: 128.1e12,
                     coin: "BTC".into(),
+                    other: false,
                 },
                 102.3e12,
                 "🎉 bitaxe602: BLOCK FOUND at height 978480, difficulty 128.1T (network 102.3T)",
@@ -332,9 +353,20 @@ mod tests {
                     height: 54_110,
                     diff: 2.5e6,
                     coin: "FIX".into(),
+                    other: false,
                 },
                 0.0,
                 "🎉 bitaxe602: BLOCK FOUND at height 54110 (FIX), difficulty 2.50M",
+            ),
+            (
+                Alert::Block {
+                    height: 204_400,
+                    diff: 2.1e9,
+                    coin: "DGB/QBIT".into(),
+                    other: true,
+                },
+                145.1e12,
+                "⚠️ bitaxe602: block on another chain (DGB/QBIT) at height 204400, difficulty 2.10G: the pool sent work that is not for the coin set, this is not a Bitcoin block",
             ),
             (
                 Alert::Fallback { fails: 3 },

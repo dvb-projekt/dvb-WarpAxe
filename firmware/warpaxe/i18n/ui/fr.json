@@ -502,7 +502,7 @@
   "cb_by_pool": "payé par le pool",
   "cb_by_pool_s": "Votre nom de worker est un compte de pool, pas une adresse : un bloc trouvé revient au pool, qui vous paie selon son propre mode de rémunération.",
   "coinTicker": "Monnaie",
-  "coin_s": "Le symbole de la monnaie minée par ce pool (BTC, BCH, FIX…). Change uniquement l’unité d’affichage des montants.",
+  "coin_s": "La monnaie minée par ce pool. Le mineur vérifie le travail du pool par rapport à elle : un bloc sur le travail d’une autre chaîne est affiché comme tel, jamais comme un bloc de cette monnaie. C’est aussi l’unité des montants. « Autre » n’est pas vérifiée.",
   "pp_title": "Pools enregistrés",
   "pp_hint": "Enregistrez le pool principal ci-dessous sous un nom et revenez-y en un clic. Jusqu’à 8 ; les mots de passe restent sur le mineur.",
   "pp_name": "Nom",
@@ -777,5 +777,17 @@
   "cg_cell": "Groupe de cœurs {g} : {n} nonces",
   "cg_note": "Nonces par groupe de cœurs depuis le démarrage des puces ; plus c’est clair, plus il y en a ; jaune : bien en dessous de la moyenne de la puce ; rouge : aucun. La vérification ci-dessus évalue une fenêtre dès que chaque groupe aurait dû avoir 20 nonces : un groupe sans aucun nonce dans cette fenêtre s’est arrêté.",
   "evd_cores_silent": "puce {c} : aucun nonce de {n} de ses groupes de cœurs (groupes {g})",
-  "evd_cores_back": "puce {c} : les {of} groupes de cœurs sont de nouveau actifs"
+  "evd_cores_back": "puce {c} : les {of} groupes de cœurs sont de nouveau actifs",
+  "blk_other_total": "{n} sur d’autres chaînes",
+  "blk_other_title": "Bloc sur une autre chaîne",
+  "blk_other_note": "Le pool a envoyé du travail d’une autre chaîne alors que la monnaie réglée est {coin}. Ce share a atteint la difficulté bien plus basse de cette chaîne : ce n’est pas un bloc Bitcoin et il n’est pas compté parmi vos blocs.",
+  "coin_not_btc": "pas Bitcoin",
+  "coin_other": "Autre",
+  "coin_other_ph": "Symbole, p. ex. NMC",
+  "coin_line": "Réglée : {set} · le pool envoie : {got}",
+  "coin_mm_title": "Le pool envoie un autre travail",
+  "coin_mm_dash": "Réglée : {set} · le pool envoie {got}. Un bloc sur ce travail est un bloc sur une autre chaîne, pas un bloc {set}.",
+  "evd_block_other": "bloc {h} trouvé sur une autre chaîne ({chain}), non compté",
+  "evd_coin_mismatch": "le pool envoie du travail qui n’est pas {want} (cela ressemble à {got})",
+  "evd_coin_match": "le travail du pool correspond de nouveau à {want}"
 }
