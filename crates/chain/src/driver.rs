@@ -303,7 +303,8 @@ pub struct ChipStatus {
     pub duplicates: u32,
     /// Nonces for retired work.
     pub stale: u32,
-    /// When the last live nonce arrived.
+    /// When the last live nonce arrived, moved on by any pause in work
+    /// since (see `first_job_us`): the silent-chip watch's clock.
     pub last_nonce_us: Option<u64>,
     /// Currently flagged silent.
     pub silent: bool,
@@ -396,10 +397,11 @@ pub struct Chain {
     /// PLL write.
     chip_hz: [u32; MAX_CHIPS],
     difficulty: u32,
-    /// Start of the current run of work: the first job, and again the
-    /// first job after a pause longer than the chips' work timeout (a
-    /// pool that dropped or a switch to the fallback). The silent-chip
-    /// watch counts from here, so a pause is not held against a chip.
+    /// The first job since the chain started, moved on by every pause
+    /// in work (time past the chips' work timeout with no new job: a
+    /// pool that dropped, a switch to the fallback). The silent-chip
+    /// watch counts from here for a chip with no nonce yet, so a pause
+    /// is not held against a chip.
     first_job_us: Option<u64>,
     last_job_us: Option<u64>,
     /// The counter round in progress: next (chip, register index) to
@@ -872,13 +874,29 @@ impl Chain {
             live: true,
         };
         self.stats.jobs += 1;
-        let resumed = self
-            .last_job_us
-            .is_none_or(|t| now_us.saturating_sub(t) >= self.work_timeout_us());
-        self.last_job_us = Some(now_us);
-        if resumed {
-            self.first_job_us = Some(now_us);
+        match self.last_job_us {
+            None => self.first_job_us = Some(now_us),
+            Some(t) => {
+                // The chips ran out of work at t + work timeout and sat
+                // idle until now: that time is not theirs to answer
+                // for. Only the idle part moves the silent-chip watch
+                // on, so a gap just past a short timeout (tens of ms on
+                // the BM1397) barely counts.
+                let idle = now_us
+                    .saturating_sub(t)
+                    .saturating_sub(self.work_timeout_us());
+                if idle > 0 {
+                    self.first_job_us = self
+                        .first_job_us
+                        .map(|f| f.saturating_add(idle).min(now_us));
+                    for c in &mut self.chips[..usize::from(self.chip_count)] {
+                        c.last_nonce_us =
+                            c.last_nonce_us.map(|l| l.saturating_add(idle).min(now_us));
+                    }
+                }
+            }
         }
+        self.last_job_us = Some(now_us);
         Ok(WorkRef {
             serial: self.serial,
             job_id,
@@ -1458,9 +1476,8 @@ impl Chain {
                 .saturating_mul(u64::from(self.config.silence_factor))
                 .max(self.config.min_silence_us);
             let c = &mut self.chips[i];
-            // From the last nonce, or from the start of this run of
-            // work if that is later (no nonce yet, or one from before a
-            // pause in work).
+            // From the last nonce, or from the first job if there is
+            // none yet; both moved on by any pause in work.
             let since = c.last_nonce_us.map_or(first, |t| t.max(first));
             if !c.silent && now_us.saturating_sub(since) > window {
                 c.silent = true;

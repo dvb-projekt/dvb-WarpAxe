@@ -2264,3 +2264,28 @@ fn a_pause_in_work_is_not_counted_as_silence() {
     assert!(b.has(|e| *e == Event::ChipSilent { index: 1 }));
     assert!(!b.has(|e| *e == Event::ChipSilent { index: 0 }));
 }
+
+#[test]
+fn a_hung_chip_is_caught_where_a_job_lasts_less_than_the_submit_interval() {
+    // On the BM1397 a job lasts tens of milliseconds, so the 100 ms
+    // between the bench's jobs is longer than the chip's work timeout
+    // every time. Those gaps are idle time, not a pause that wipes the
+    // chip's record: a chip that stops answering is still reported.
+    let config = Config {
+        expected_chips: 1,
+        difficulty: 1,
+        min_silence_us: 20_000_000,
+        ..Config::for_profile(&BM1397)
+    };
+    let mut b = Bench::with(&BM1397, 1, config);
+    b.run_until_ready(20_000);
+    assert!(b.drv.work_timeout_us() < 100_000);
+    b.mine_ms(3_000);
+    assert!(b.drv.chips()[0].nonces > 0);
+    assert_eq!(b.count(|e| matches!(e, Event::ChipSilent { .. })), 0);
+    b.uart.sim.chip_mut(0).inject(Fault::NoResponse {
+        for_us: 120_000_000,
+    });
+    b.mine_ms(60_000);
+    assert!(b.has(|e| *e == Event::ChipSilent { index: 0 }));
+}

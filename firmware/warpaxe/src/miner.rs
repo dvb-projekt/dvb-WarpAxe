@@ -1468,8 +1468,14 @@ fn run(mut uart: ChipUart) {
                 let settled = pool_diff_since.elapsed() >= Duration::from_secs(60);
                 // The cap follows the clock asked for and the chips found
                 // (a new clock from the API or WarpTune moves it a power
-                // of two at most once per change).
-                chip_cap = cap_for(WANTED_MHZ.load(Ordering::Relaxed), chain.chip_count());
+                // of two at most once per change). Until the chips are
+                // counted, the count expected, as at the start: no mask
+                // write for one chip in the middle of the bring-up.
+                let chips = match chain.chip_count() {
+                    0 => board::chips_expected(),
+                    n => n,
+                };
+                chip_cap = cap_for(WANTED_MHZ.load(Ordering::Relaxed), chips);
                 let want = if forced > 0 {
                     forced
                 } else if settled {
