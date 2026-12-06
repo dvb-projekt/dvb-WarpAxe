@@ -246,6 +246,7 @@ mod config {
         pub clock_format: String,
         pub timezone: String,
         pub coin_ticker: String,
+        pub fallback_coin_ticker: String,
     }
     /// A comma-separated list from the environment, empty when unset.
     fn list(var: &str) -> Vec<String> {
@@ -281,6 +282,7 @@ mod config {
             timezone: std::env::var("PREVIEW_TZ")
                 .unwrap_or_else(|_| "CET-1CEST,M3.5.0,M10.5.0/3".into()),
             coin_ticker: "BTC".into(),
+            fallback_coin_ticker: String::new(),
             pid_target_temp: 58,
             overheat_temp: 70,
             flipscreen: false,

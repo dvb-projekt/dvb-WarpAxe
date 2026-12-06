@@ -137,6 +137,29 @@ pub fn normalize(ticker: &str) -> String {
     }
 }
 
+/// The fallback pool's coin as stored: empty means "the same as the
+/// main pool" (what a config from before v0.1.54 has, and the safer
+/// reading: both pools on one coin is the common setup, and a block on
+/// Bitcoin work is a Bitcoin block whatever is set); anything else as
+/// [`normalize`].
+pub fn normalize_fallback(ticker: &str) -> String {
+    if ticker.trim().is_empty() {
+        String::new()
+    } else {
+        normalize(ticker)
+    }
+}
+
+/// The coin of the pool in use: the main pool's `main`, or on the
+/// fallback pool its own `fallback` (empty: the main pool's).
+pub fn pool_coin<'a>(main: &'a str, fallback: &'a str, on_fallback: bool) -> &'a str {
+    if on_fallback && !fallback.is_empty() {
+        fallback
+    } else {
+        main
+    }
+}
+
 /// What a job's coinbase carries that [`classify`] reads.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Marks {
@@ -487,6 +510,20 @@ mod tests {
             assert_eq!(Coin::of(c.ticker().unwrap()), c);
         }
         assert_eq!(Coin::Other.ticker(), None);
+    }
+
+    #[test]
+    fn the_fallback_pool_has_its_own_coin_or_follows_the_main_pool() {
+        // Stored before v0.1.54: nothing, which follows the main pool.
+        assert_eq!(normalize_fallback(""), "");
+        assert_eq!(normalize_fallback("  "), "");
+        assert_eq!(normalize_fallback("bch"), "BCH");
+        assert_eq!(normalize_fallback("eCash"), "XEC");
+        assert_eq!(normalize_fallback("tbtc"), "TBTC");
+        assert_eq!(pool_coin("BTC", "", true), "BTC");
+        assert_eq!(pool_coin("BCH", "", true), "BCH");
+        assert_eq!(pool_coin("BTC", "BCH", true), "BCH");
+        assert_eq!(pool_coin("BTC", "BCH", false), "BTC");
     }
 
     #[test]

@@ -145,7 +145,32 @@ with the next save) and on every PATCH, so a saved pool profile's coin
 follows when it is used. The web UI shows saved pools under the mapped
 ticker.
 
-The check compares the coin set with the job's class:
+### The fallback pool's coin
+
+The fallback pool has its own field, `fallbackCoinTicker`, with the same
+list plus **"Same as main pool"** in first place (stored empty). The
+check, the block records, the amounts' unit and the payout check use
+the coin of the pool in use (`Config::pool_coin`, API `coinActive`).
+
+A config from before v0.1.54 has no such field. It reads as empty, so
+the fallback follows the main pool. That is the safer of the two
+readings:
+
+- Both pools on one coin is the common setup. A default of BTC would
+  turn every block of a BCH user's BCH fallback into a "block on another
+  chain".
+- A block on Bitcoin work is a Bitcoin block whatever is set, so
+  following the main pool can never hide a Bitcoin block. At worst a
+  BTC main pool with a BCH fallback shows the mismatch notice until
+  the fallback's coin is set, which is what v0.1.54 did without the
+  field.
+
+The API takes an empty value (same as the main pool) or a ticker as for
+`coinTicker`.
+
+### What fits
+
+The check compares the coin of the pool in use with the job's class:
 
 | Set | Fits |
 |---|---|
@@ -246,7 +271,9 @@ the setting.
     event is written.
   - There is no Discord message for a mismatch.
 - **API** (`/api/system/info`): `coinSeen` (`btc`, `cash`, `xec`,
-  `segwit`, `other` or empty), `coinSeenLabel` and `coinCheck`.
+  `segwit`, `other` or empty), `coinSeenLabel` and `coinCheck`, all
+  emptied when the pool session ends; `coinActive` (the coin of the pool
+  in use) and `fallbackCoinTicker`.
 
 Braiins' Qbit jobs come in short runs among Bitcoin jobs, so the hint
 can come and go within a minute. That is what the pool sends, and it is
@@ -353,9 +380,6 @@ whether the switch belongs on the Pool page or in Settings → Privacy.
 
 ## Open points
 
-- **Fallback pool**: it has no coin setting of its own. A BTC main pool
-  with a BCH fallback shows a mismatch on the fallback. A `fallbackCoinTicker`
-  would fix this; it was not in the scope.
 - **FIX's coinbase** (segwit or not) is unknown. FIX fits any class that
   is not Bitcoin until someone with a FixedCoin job checks.
 - **Test networks** on a pool account (the worker name is not an

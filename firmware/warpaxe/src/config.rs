@@ -102,6 +102,12 @@ pub struct Config {
     /// block on another chain.
     #[serde(rename = "coinTicker")]
     pub coin_ticker: String,
+    /// The coin the fallback pool mines, as `coin_ticker`; empty: the
+    /// same as the main pool (`warpaxe_stratum::coin::normalize_fallback`,
+    /// also what a config from before v0.1.54 reads as). The check uses
+    /// the coin of the pool in use ([`Config::pool_coin`]).
+    #[serde(rename = "fallbackCoinTicker")]
+    pub fallback_coin_ticker: String,
     /// Currency of that price (a key of mempool.space `/api/v1/prices`).
     #[serde(rename = "priceCurrency")]
     pub price_currency: String,
@@ -355,6 +361,7 @@ impl Default for Config {
             show_hash_counters: false,
             price_currency: "EUR".into(),
             coin_ticker: "BTC".into(),
+            fallback_coin_ticker: String::new(),
             update_check: true,
             frequency: 525,
             core_voltage: 1150,
@@ -459,6 +466,7 @@ pub fn init(part: EspDefaultNvsPartition) -> anyhow::Result<()> {
         log::info!("config: coinTicker {:?} read as {coin}", cfg.coin_ticker);
         cfg.coin_ticker = coin;
     }
+    cfg.fallback_coin_ticker = warpaxe_stratum::coin::normalize_fallback(&cfg.fallback_coin_ticker);
     log::info!(
         "config: hostname={} wifi={:?} pool={}:{}",
         cfg.hostname,
@@ -1583,6 +1591,12 @@ pub fn set_verified_board(name: &str) -> Result<(), String> {
 }
 
 impl Config {
+    /// The coin of the pool in use: the main pool's, or on the fallback
+    /// its own (empty there: the main pool's). docs/26.
+    pub fn pool_coin(&self, on_fallback: bool) -> &str {
+        warpaxe_stratum::coin::pool_coin(&self.coin_ticker, &self.fallback_coin_ticker, on_fallback)
+    }
+
     /// The config as the API may show it: secrets replaced by a marker
     /// that says whether one is set. Never return the real ones.
     /// The main pool speaks Stratum V2.
@@ -1700,6 +1714,7 @@ pub fn patch(v: &serde_json::Value) -> anyhow::Result<Config> {
             .map_err(|e| anyhow::anyhow!(e.text()))?;
     }
     cfg.coin_ticker = warpaxe_stratum::coin::normalize(&cfg.coin_ticker);
+    cfg.fallback_coin_ticker = warpaxe_stratum::coin::normalize_fallback(&cfg.fallback_coin_ticker);
     if cfg.payout_max_fee > warpaxe_stratum::payout_check::MAX_FEE_LIMIT {
         anyhow::bail!("payoutMaxFee is in tenths of a percent, 0 to 1000");
     }

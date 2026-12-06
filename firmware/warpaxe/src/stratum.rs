@@ -410,12 +410,19 @@ static COIN: Mutex<CoinWatch> = Mutex::new(CoinWatch {
     watch: coin::MismatchWatch::new(),
 });
 
+/// The coin of the pool in use (`Config::pool_coin`): what its jobs
+/// are checked against and its blocks are kept under.
+pub fn active_coin() -> String {
+    let fallback = using_fallback();
+    config::with(|c| c.pool_coin(fallback).to_string())
+}
+
 /// One job's class (its network difficulty and its coinbase's marks),
-/// checked against the coin set; a mismatch starting or ending is an
+/// checked against the coin of the pool in use; a mismatch starting or ending is an
 /// event (rate-limited, `coin::MISMATCH_EVENT_S`). From the stratum
 /// threads: the event goes to the queue the main loop writes from.
 fn coin_job(net_diff: f64, marks: coin::Marks) -> Seen {
-    let ticker = config::with(|c| c.coin_ticker.clone());
+    let ticker = active_coin();
     let expected = coin::Coin::of(&ticker);
     let (seen, check, tell) = {
         let mut g = COIN.lock().unwrap();
@@ -708,9 +715,10 @@ fn pay_job(pay: Option<&payout::Payout>, prev_hash: &[u8; 32]) -> Result<(), Pay
         return Ok(());
     }
     // Two fields per job: no copy of the whole config.
+    let fallback = using_fallback();
     let (e, enabled, max_fee) = config::with(|c| {
         (
-            payout_check::evidence(pay, &c.coin_ticker),
+            payout_check::evidence(pay, c.pool_coin(fallback)),
             c.payout_check,
             c.payout_max_fee.min(payout_check::MAX_FEE_LIMIT),
         )

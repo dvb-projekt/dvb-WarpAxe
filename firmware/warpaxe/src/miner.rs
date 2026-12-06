@@ -420,7 +420,7 @@ pub fn reg_scan() -> Option<RegScan> {
 /// (`config::record_block`): at minimum difficulty that is every nonce.
 pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev: &[u8; 32]) {
     let seen = stratum::job_seen(job_id, nbits);
-    let ticker = config::with(|c| c.coin_ticker.clone());
+    let ticker = stratum::active_coin();
     let other = coin::other_chain(coin::Coin::of(&ticker), seen);
     let key = coin::block_coin(&ticker, seen);
     let hex = block::hash_hex(hash);
@@ -506,7 +506,7 @@ pub fn watch_block() {
     if b.other {
         return;
     }
-    let ticker = config::with(|c| c.coin_ticker.clone());
+    let ticker = stratum::active_coin();
     if b.coin != coin::block_coin(&ticker, tip.2) {
         return;
     }

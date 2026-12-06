@@ -1946,7 +1946,14 @@ fn pool(c: &mut Canvas, pos: usize, total: usize) {
     kv(
         c,
         l("Coin · pool sends", "Coin · Pool schickt"),
-        &format!("{} · {got}", cfg.coin_ticker),
+        &format!(
+            "{} · {got}",
+            warpaxe_stratum::coin::pool_coin(
+                &cfg.coin_ticker,
+                &cfg.fallback_coin_ticker,
+                st.using_fallback
+            )
+        ),
         132,
         match st.coin_check {
             "mismatch" => gfx::WARN,

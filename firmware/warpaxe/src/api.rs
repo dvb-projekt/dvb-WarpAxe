@@ -231,7 +231,7 @@ pub fn system_info() -> serde_json::Value {
         "coinbaseOutputsHidden": st.coinbase_outputs_hidden, "coinbaseOutputsHiddenSatoshis": st.coinbase_outputs_hidden_sat,
         "stratumLinesTooLong": st.lines_too_long,
         "coinbaseValueTotalSatoshis": st.coinbase_total_sat, "coinbaseValueUserSatoshis": st.coinbase_user_sat,
-        "coinbaseOwnAddress": st.coinbase_own_address, "coinbaseBitcoin": st.coinbase_bitcoin, "coinTicker": cfg.coin_ticker,
+        "coinbaseOwnAddress": st.coinbase_own_address, "coinbaseBitcoin": st.coinbase_bitcoin, "coinTicker": cfg.coin_ticker, "fallbackCoinTicker": cfg.fallback_coin_ticker, "coinActive": cfg.pool_coin(st.using_fallback),
         "coinSeen": st.coin_seen, "coinSeenLabel": st.coin_seen_label, "coinCheck": st.coin_check,
         "blockFound": m.blocks_found, "blocksFoundTotal": blocks.n, "otherChainBlocksTotal": blocks.o, "otherChainFound": m.other_chain_found, "lastBlock": (blocks.n > 0 || blocks.o > 0).then(|| serde_json::json!({"height": blocks.h, "time": blocks.t, "coin": blocks.coin, "otherChain": blocks.other, "hash": (!blocks.hash.is_empty()).then_some(&blocks.hash), "status": (!blocks.status.is_empty()).then_some(&blocks.status)})), "updateAvailable": crate::update::state().available, "updateCheck": cfg.update_check, "timezone": cfg.timezone, "btcPrice": cfg.btc_price, "showHashCounters": cfg.show_hash_counters, "priceCurrency": cfg.price_currency, "displayLanguage": cfg.display_language,
         // The display's choosable parts, as they take effect (the
@@ -876,6 +876,20 @@ fn pool_refuse(v: &mut serde_json::Value) -> Option<String> {
             _ => return Some("coinTicker: 1 to 12 letters or digits".into()),
         }
     }
+    // Empty: the same coin as the main pool.
+    if let Some(c) = v.get("fallbackCoinTicker").cloned() {
+        let t = match c.as_str() {
+            Some(t) if t.trim().is_empty() => String::new(),
+            Some(t) => match normalize_ticker(t) {
+                Some(t) => t,
+                None => return Some(FALLBACK_COIN_ERR.into()),
+            },
+            None => return Some(FALLBACK_COIN_ERR.into()),
+        };
+        if let Some(o) = v.as_object_mut() {
+            o.insert("fallbackCoinTicker".into(), serde_json::Value::String(t));
+        }
+    }
     for k in ["stratumV2ChannelType", "fallbackStratumV2ChannelType"] {
         if let Some(t) = v.get(k).and_then(|x| x.as_str()) {
             if t != "extended" {
@@ -908,6 +922,9 @@ fn pool_refuse(v: &mut serde_json::Value) -> Option<String> {
 
 /// A coin ticker as the web UI shows it: upper case, 1–8 letters or
 /// digits; empty means the default, BTC.
+const FALLBACK_COIN_ERR: &str =
+    "fallbackCoinTicker: empty (as the main pool) or 1 to 12 letters or digits";
+
 fn normalize_ticker(t: &str) -> Option<String> {
     use warpaxe_stratum::coin;
     // Names such as "Bitcoin Cash" map onto the list (docs/26); a
