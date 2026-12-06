@@ -254,7 +254,7 @@ shown as such.
 
 ## Cost
 
-- **Image**: +19.2 KB (below).
+- **Image**: +20.8 KB (below).
 - **RAM**: one `Seen` (1 byte) per notify and per job id kept (64), the
   classifier (8 bytes), the mismatch watch (about 24 bytes) and three
   `&'static str` in the stratum state.
@@ -269,8 +269,8 @@ printf and stack realign all pass), `espflash save-image`:
 | | Image | Below 0x2F0000 |
 |---|---|---|
 | 8a71728 (v0.1.53 cut) | 2,987,408 B | 92,784 B |
-| this branch | 3,006,624 B | 73,568 B |
-| difference | +19,216 B | |
+| this branch (734230b) | 3,008,224 B | 71,968 B |
+| difference | +20,816 B | |
 
 Where it went (`tools/image-breakdown.py`):
 
@@ -279,7 +279,7 @@ Where it went (`tools/image-breakdown.py`):
 | Web UI, gzip | +4.3 KB |
 | Firmware crate code | +8.8 KB |
 | Workspace crates (`coin`, events, alerts) | +4.4 KB |
-| Strings and other rodata | about +1.7 KB |
+| Strings, other rodata and the audit fixes | about +3.3 KB |
 
 Most of the firmware code is the two display screens, inlined into
 `Ui::lcd` (+3.5 KB) and `Ui::frame` (+1.3 KB). This is more than the 5–10 KB
