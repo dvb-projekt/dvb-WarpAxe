@@ -356,42 +356,104 @@ block there.
   - It is never used for BTC or for a job of class `btc`; Bitcoin is
     told offline.
   - It is never used for "Other": there is no known explorer.
-- **When**: on the first job with a new `prevhash` and class `cash`,
-  `xec` or `segwit`, at most once per new block, from a background
-  thread (not the stratum thread).
+- **When**: only for a block found on work that is not Bitcoin (a block
+  on another chain, or a block of a non-BTC coin set), from a background
+  thread (not the stratum thread). The job's previous-block hash is
+  looked up on the set chain.
+  - Not once per new block of every non-Bitcoin job, as first drafted:
+    that is 144 requests a day per miner on BCH, which a fleet behind
+    one address would push past the daily caps below, and it would tell
+    the explorer about every block the miner works on.
   - A miss on a block younger than 60 s is retried once after 30 s,
     because explorers lag a little behind the network.
-  - Results are kept per `prevhash` in RAM for the last 4 blocks, so a
-    pool switching back and forth does not ask again.
 - **Answer**:
   - Found means the chain is named for sure ("BCH", "BSV").
   - Not found on the set chain (after the retry) means "another chain,
     not <set>".
-  - An unreachable explorer, an error or a timeout means "not
-    checkable": grey, never a warning, and it does not change the
-    offline verdict.
+  - An unreachable explorer, an error, a timeout or any other status
+    means "not checkable": grey, never a warning, and it does not
+    change the offline verdict.
   - The lookup only narrows the label. It never turns a block into a
     coin block or back, and it never holds back a share.
-- **API shape**: one GET per lookup, JSON or plain text. The firmware
-  only needs "does block <hash> exist".
-  - Blockchair, for BCH, BSV, XEC and DGB:
-    `GET https://api.blockchair.com/{bitcoin-cash|bitcoin-sv|ecash|digibyte}/raw/block/{hash}`.
-    It answers 200 with JSON, or 404. Without a key it allows 1440
-    requests a day per IP, which is plenty at one per block.
-  - WhatsOnChain (BSV):
-    `GET https://api.whatsonchain.com/v1/bsv/main/block/hash/{hash}`.
-  - Chronik (eCash's own indexer, public instances):
-    `GET https://chronik.e.cash/block/{hash}`. The answer is protobuf;
-    the status code is enough.
-  - Fulcrum or Electrum servers are a TCP+TLS JSON-RPC alternative that
-    a miner could run at home. It is heavier to build, but private.
-  - For FIX and Qbit no public explorer API is known to us.
+
+### Recommended services (checked live on 2026-12-06)
+
+No single service covers the three chains well:
+
+- **Blockchair** still lists BSV in its docs, but `/bitcoin-sv/stats`
+  answered 404. Without a key it allows 1440 requests a day and 30 a
+  minute per IP, asks constant users for a key, and blocked our test
+  address (status 430) after about four requests. Not recommended.
+- Trezor's Blockbook (BCH), the Bitcoin Unlimited explorer and
+  fullstack.cash answer non-browser clients with a Cloudflare challenge
+  or an HTML page. Not usable.
+
+| Chain | Primary | Fallback |
+|---|---|---|
+| BCH | Fulcrum servers (Electrum-Cash protocol, TLS on 50002), a list of at least three volunteer servers, rotated | Bitcore (BitPay): `GET https://api.bitcore.io/api/BCH/mainnet/block/{hash}` |
+| BSV | WhatsOnChain (BSV Association): `GET https://api.whatsonchain.com/v1/bsv/main/block/{hash}/header` | Bitails: `GET https://api.bitails.io/block/{hash}/header` |
+| XEC | Chronik (in the Bitcoin ABC node): `GET https://chronik.e.cash/block-header/{hash}` | the ABC node's Electrum server, `electrum.bitcoinabc.org:50002`, or another Chronik instance |
+| DGB, Qbit, FIX | none known; own URL only | – |
+
+Why:
+
+- **BCH, Fulcrum.** No key, no documented cap, several independent
+  operators, and the smallest answer: after `server.version`,
+  `blockchain.header.get ["<hash>"]` returns about 230 B (`height`,
+  `hex`) or the error "Block not found". It is line-delimited JSON-RPC
+  over TLS, the same framing as Stratum V1, so the firmware already has
+  most of the client. The servers are run by volunteers with no stated
+  privacy policy, hence several and rotation. Bitcore is the REST
+  fallback (about 600 B JSON, 404 with 15 B when unknown; no documented
+  limit). Blockchain.com's haskoin-store
+  (`api.blockchain.info/haskoin-store/bch/block/{hash}?notx=true`) is a
+  second REST option.
+- **BSV, WhatsOnChain.** No key up to 3 requests a second; about 630 B
+  JSON with a `hash` field. An unknown hash answers 400 with an empty
+  body (not 404). Its privacy page says it collects IP addresses and
+  browser details. Bitails as fallback: no key up to 1000 requests a
+  day; about 320 B, the raw header without a hash field, so the
+  firmware checks the header's double SHA-256; 404 when unknown.
+- **eCash, Chronik.** Run by the eCash node itself; the header route
+  answers 82 B of protobuf (`0a 50` and the 80-byte header), 404 with
+  88 B when unknown. The smallest of all. No key; limits and privacy
+  are not documented. The ABC Electrum server answers
+  `blockchain.header.get` like Fulcrum.
+
+**Roots.** Every service above chains to a root in the pinned bundle
+(cacert 2026-10-20): ISRG Root X1 or X2 (Let's Encrypt, also behind
+Cloudflare), GTS Root R4 (Bitcore, Bitails) or DigiCert Global Root G2
+(Blockchain.com). Let's Encrypt now issues from its "Gen Y"
+intermediates, whose roots (ISRG Root YR/YE) are not in the bundle;
+the servers still send a cross-signature up to X1/X2, so verification
+works today. When Mozilla adds the Y roots, the next bundle update
+should take them in. The ECDSA chains need P-384 in mbedTLS, which the
+release build has (`CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED=y`).
+
+**Rate limits.** One lookup per found block per miner is far below
+every limit, even for a fleet behind one address: blocks on another
+chain are rare.
+
+**Own URL (override).** One field, two forms:
+
+1. `electrums://host:port` (or `electrum://` without TLS, LAN only): a
+   Fulcrum, ElectrumX or ABC node. `server.version` with `["1.4","1.6"]`,
+   then `blockchain.header.get(hash)`. A server that does not know the
+   method is asked `blockchain.block.header(height)` with the height
+   from the coinbase (BIP34), and the hash compared.
+2. An `https://` template with `{hash}`. 2xx and the hash in the body,
+   or an 80-byte header (160 hex characters) whose double SHA-256 is the
+   hash, means found; 404 (and WhatsOnChain's 400) means not found;
+   anything else is "not checkable".
+
+A set URL replaces the built-in services, and nothing else is asked.
+
 - **Cost**:
   - One TLS session per lookup, through the existing `link.rs` with the
     pinned CA bundle. During the handshake that is about 40–45 KB of
     internal RAM, as for an update check. The bundle must hold the
-    explorer's root; Blockchair and WhatsOnChain chain to ISRG or GTS
-    roots that are in it already, to be confirmed.
+    explorer's root; all recommended services chain to roots in it
+    (above).
   - The answer is read and dropped, under 4 KB with a cap.
   - About 5–10 KB of image (the client exists; this adds the URL
     building, the verdict and the setting).
@@ -402,11 +464,10 @@ block there.
   when. One request per block is a clear pattern. A home-run Fulcrum
   server avoids this.
 
-**Open decision for the maintainer:** which explorers to use, per chain. Candidates
-are Blockchair (one API for four chains, rate-limited, a company in
-Switzerland), WhatsOnChain (BSV), Chronik (eCash, run by the eCash
-project), or only a user-entered URL (a Fulcrum or own explorer). Also
-whether the switch belongs on the Pool page or in Settings → Privacy.
+**Open decision for the maintainer:** whether to build the lookup at
+all, with the services above as the defaults, or with the own URL only
+(no built-in services, the most private). Also whether the switch
+belongs on the Pool page or in Settings → Privacy.
 
 ## Open points
 
