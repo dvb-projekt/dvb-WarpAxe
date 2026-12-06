@@ -2225,3 +2225,42 @@ mod pool_outage {
         assert!(r.chips_on());
     }
 }
+
+#[test]
+fn a_pause_in_work_is_not_counted_as_silence() {
+    // The pool drops (or switches to the fallback): no work goes out
+    // for longer than the silence window. When work comes back, the
+    // chips' last nonce is from before the pause; the pause is not
+    // theirs to answer for, so no chip is silent then.
+    let mut b = Bench::new(
+        2,
+        Config {
+            min_silence_us: 20_000_000,
+            ..Bench::config()
+        },
+    );
+    b.run_until_ready(20_000);
+    b.mine_ms(3_000);
+    assert!(b.drv.chips()[0].nonces > 0 && b.drv.chips()[1].nonces > 0);
+    // The chips scan the last job through (~130 s here), then have
+    // nothing left to find: no nonces for a minute while the driver no
+    // longer counts them as having work.
+    b.run_ms(b.drv.work_timeout_us() / 1000);
+    for i in 0..2 {
+        b.uart
+            .sim
+            .chip_mut(i)
+            .inject(Fault::NoResponse { for_us: 60_000_000 });
+    }
+    b.run_ms(60_000);
+    b.mine_ms(200);
+    assert_eq!(b.count(|e| matches!(e, Event::ChipSilent { .. })), 0);
+    // A chip that stays quiet after work is back is still caught.
+    b.uart
+        .sim
+        .chip_mut(1)
+        .inject(Fault::HangAbove { hz: 400_000_000 });
+    b.mine_ms(25_000);
+    assert!(b.has(|e| *e == Event::ChipSilent { index: 1 }));
+    assert!(!b.has(|e| *e == Event::ChipSilent { index: 0 }));
+}

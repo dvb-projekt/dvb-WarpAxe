@@ -396,6 +396,10 @@ pub struct Chain {
     /// PLL write.
     chip_hz: [u32; MAX_CHIPS],
     difficulty: u32,
+    /// Start of the current run of work: the first job, and again the
+    /// first job after a pause longer than the chips' work timeout (a
+    /// pool that dropped or a switch to the fallback). The silent-chip
+    /// watch counts from here, so a pause is not held against a chip.
     first_job_us: Option<u64>,
     last_job_us: Option<u64>,
     /// The counter round in progress: next (chip, register index) to
@@ -868,8 +872,11 @@ impl Chain {
             live: true,
         };
         self.stats.jobs += 1;
+        let resumed = self
+            .last_job_us
+            .is_none_or(|t| now_us.saturating_sub(t) >= self.work_timeout_us());
         self.last_job_us = Some(now_us);
-        if self.first_job_us.is_none() {
+        if resumed {
             self.first_job_us = Some(now_us);
         }
         Ok(WorkRef {
@@ -1451,7 +1458,10 @@ impl Chain {
                 .saturating_mul(u64::from(self.config.silence_factor))
                 .max(self.config.min_silence_us);
             let c = &mut self.chips[i];
-            let since = c.last_nonce_us.unwrap_or(first);
+            // From the last nonce, or from the start of this run of
+            // work if that is later (no nonce yet, or one from before a
+            // pause in work).
+            let since = c.last_nonce_us.map_or(first, |t| t.max(first));
             if !c.silent && now_us.saturating_sub(since) > window {
                 c.silent = true;
                 self.stats.silences += 1;
