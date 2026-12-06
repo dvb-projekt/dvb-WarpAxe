@@ -523,7 +523,11 @@ mod tests {
         // Stored before v0.1.54: nothing, which follows the main pool.
         assert_eq!(normalize_fallback(""), "");
         assert_eq!(normalize_fallback("  "), "");
-        assert_eq!(normalize_fallback("-"), "", "no ticker in it: as the main pool");
+        assert_eq!(
+            normalize_fallback("-"),
+            "",
+            "no ticker in it: as the main pool"
+        );
         assert_eq!(normalize_fallback("bch"), "BCH");
         assert_eq!(normalize_fallback("eCash"), "XEC");
         assert_eq!(normalize_fallback("tbtc"), "TBTC");
