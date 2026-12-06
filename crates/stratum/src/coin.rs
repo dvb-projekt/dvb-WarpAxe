@@ -98,6 +98,11 @@ impl Coin {
             Coin::Btc => Family::Bitcoin,
             Coin::Bch | Coin::Bsv | Coin::Xec => Family::Cash,
             Coin::Dgb => Family::Segwit,
+            // Segwit from block 0, but whether its coinbase carries the
+            // commitment depends on the pool: Mining-Dutch (about half
+            // its blocks, Dec 2026) leaves it out of blocks without a
+            // witness transaction, ckpool-based pools put it in. Its
+            // jobs read as `cash` or `segwit`, so FIX fits both (docs/26).
             Coin::Fix => Family::AnyAlt,
             Coin::Other => return None,
         })
@@ -563,6 +568,23 @@ mod tests {
         assert_eq!(c.job(btc, Marks::default()), Seen::Bitcoin);
         // At the floor still; the difficulty of 2019 too.
         assert_eq!(Classifier::new().job(BTC_FLOOR, READ), Seen::Bitcoin);
+    }
+
+    #[test]
+    fn fixedcoin_jobs_fit_fix_with_or_without_a_commitment() {
+        // FixedCoin at height 60,340 (6 Dec 2026, nbits 0x19232934, about
+        // 122 M): Mining-Dutch jobs pay one P2PKH output with no witness
+        // commitment, ckpool-based pools put one in.
+        let fix = d(0x1923_2934);
+        assert!(fix > 100e6 && fix < 150e6, "{fix}");
+        let mut c = Classifier::new();
+        let no_commitment = c.job(fix, READ);
+        let commitment = c.job(fix, WITNESS);
+        assert_eq!((no_commitment, commitment), (Seen::Cash, Seen::Segwit));
+        for s in [no_commitment, commitment] {
+            assert_eq!(check(Coin::Fix, s), Check::Match);
+            assert_eq!(check(Coin::Btc, s), Check::Mismatch);
+        }
     }
 
     #[test]

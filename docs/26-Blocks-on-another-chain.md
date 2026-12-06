@@ -120,8 +120,38 @@ lookup below.
 | XEC | 7.5 G | no, miner fund | `xec` |
 | Qbit | ~2 G | yes | `segwit` |
 | DGB (SHA-256) | far below 1 G | yes | `segwit` |
-| FIX (FixedCoin) | ~125 M | unknown | `cash` or `segwit` |
+| FIX (FixedCoin) | ~122 M | depends on the pool | `cash` or `segwit` |
 | testnet4 / signet / regtest | low | yes | `btc` when the coinbase pays the miner's test address, else `segwit` |
+
+### FixedCoin (checked 2026-12-06)
+
+FixedCoin is a Bitcoin Core fork (repository `Fixed-Blockchain/fixedcoin`,
+v30 of 27 Sep 2026): segwit and taproot active from block 0, bech32
+prefix `fix`, P2PKH version byte 1, P2SH version byte 0, 600 s blocks,
+ASERT difficulty (one-day half-life since height 52,560), no dev-fund
+output in its consensus rules.
+
+Its coinbases do not tell it apart:
+
+- The witness commitment depends on the pool. Blocks 60,302–60,308 read
+  from its public explorer: the Mining-Dutch blocks (about half of all,
+  per miningboard) pay one P2PKH output and carry no commitment when
+  the block has no witness transaction. The ckpool-based pool
+  (heliospool) and an unnamed one always carry it.
+- Mining-Dutch coinbases carry a merged-mining marker (`fabe6d6d`), which
+  Bitcoin pools that merge-mine carry too.
+- No fixed output (like eCash's miner fund) and no address form that
+  shows in a script.
+
+Its difficulty, about 122 M at height 60,340 (6 Dec 2026; 18 M to 570 M
+over the past year), is around a million times below Bitcoin's, so it is
+never taken for Bitcoin, but it overlaps DigiByte's range and is not far
+below eCash's. A difficulty band would break with the next swing.
+
+So the classifier keeps FIX as "fits any class that is not Bitcoin"
+(`Family::AnyAlt`). With the coin set to FIX that is right. With
+another coin set, a FIX job is "not Bitcoin" (correct) but shows under
+the label of the family its coinbase looks like.
 
 ## The coin setting
 
@@ -178,7 +208,7 @@ The check compares the coin of the pool in use with the job's class:
 | BCH, BSV | `cash` |
 | XEC | `cash`, `xec` (the fund could move) |
 | DGB | `segwit` |
-| FIX | anything that is not Bitcoin (its coinbase is unknown) |
+| FIX | anything that is not Bitcoin (its coinbase depends on the pool) |
 | Other | not checked (`unchecked`, grey) |
 
 There are four results: `match`, `mismatch`, `unknown` (no job yet, or a
@@ -380,8 +410,10 @@ whether the switch belongs on the Pool page or in Settings → Privacy.
 
 ## Open points
 
-- **FIX's coinbase** (segwit or not) is unknown. FIX fits any class that
-  is not Bitcoin until someone with a FixedCoin job checks.
+- **FIX under another coin's label**: with the coin set to BTC, a block
+  on FixedCoin work shows as `BCH/BSV/XEC` (no commitment) or
+  `DGB/QBIT` (with one); see "FixedCoin" above. It is still a block on
+  another chain, never a Bitcoin block.
 - **Test networks** on a pool account (the worker name is not an
   address, so the coinbase does not show a test address): testnet4 or
   regtest work is then "not Bitcoin", and a block shows as a block on
