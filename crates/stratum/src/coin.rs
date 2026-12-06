@@ -86,13 +86,20 @@ pub fn by_difficulty(difficulty: f64) -> Seen {
 /// on it for mutatrum's quarter rule. A new connection starts a new one.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Classifier {
+    /// The highest difficulty of Bitcoin's scale (at or above
+    /// [`BTC_FLOOR`]) seen on the connection.
     highest: f64,
+    /// Jobs in a row more than four times above `highest`.
+    rise: u8,
 }
 
 impl Classifier {
     /// For a new connection.
     pub const fn new() -> Self {
-        Classifier { highest: 0.0 }
+        Classifier {
+            highest: 0.0,
+            rise: 0,
+        }
     }
 
     /// The class of a job of network difficulty `difficulty` (from its
@@ -105,8 +112,22 @@ impl Classifier {
         if test_net {
             return Seen::Bitcoin;
         }
+        if difficulty < BTC_FLOOR {
+            return Seen::NotBitcoin;
+        }
+        // Bitcoin's difficulty rises by at most four times per retarget:
+        // one job far above that is not believed (a bad nbits must not
+        // turn every Bitcoin job after it into "not Bitcoin" until the
+        // next reconnect); the next job that agrees is.
+        if self.highest > 0.0 && difficulty > self.highest * 4.0 {
+            self.rise = self.rise.saturating_add(1);
+            if self.rise < 2 {
+                return Seen::Unknown;
+            }
+        }
+        self.rise = 0;
         self.highest = self.highest.max(difficulty);
-        if difficulty >= BTC_FLOOR && difficulty * 4.0 >= self.highest {
+        if difficulty * 4.0 >= self.highest {
             Seen::Bitcoin
         } else {
             Seen::NotBitcoin
@@ -334,6 +355,18 @@ mod tests {
         assert!(bogus > MAX_DIFFICULTY, "{bogus}");
         assert_eq!(c.job(bogus, false), Seen::Unknown);
         assert_eq!(c.job(f64::INFINITY, false), Seen::Unknown);
+        assert_eq!(c.job(btc, false), Seen::Bitcoin);
+        // Far above a retarget's rise but believable as a number: one
+        // such job is not believed and leaves the connection as it was.
+        assert_eq!(c.job(1e17, false), Seen::Unknown);
+        assert_eq!(c.job(btc, false), Seen::Bitcoin);
+        // Two in a row are what the pool sends: the new level holds.
+        assert_eq!(c.job(1e17, false), Seen::Unknown);
+        assert_eq!(c.job(1e17, false), Seen::Bitcoin);
+        assert_eq!(c.job(btc, false), Seen::NotBitcoin);
+        // Jobs of other chains in between do not raise the level.
+        let mut c = Classifier::new();
+        assert_eq!(c.job(535e9, false), Seen::NotBitcoin);
         assert_eq!(c.job(btc, false), Seen::Bitcoin);
     }
 

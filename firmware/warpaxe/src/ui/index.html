@@ -1614,11 +1614,13 @@ const blkKey = b => b.status ? `${b.height}:${b.time}:${b.status}` : `${b.height
 let xbFirst = {};
 const xbtc = k => { const el = (Date.now() - (xbFirst[k] ??= Date.now())) / 1000, d = x => (x - el).toFixed(2); return XBTC.replace('class="xbtc"', `class="xbtc" style="animation-delay:${d(1.05)}s"`).replace('class="st"', `class="st" style="animation-delay:${d(0.35)}s"`); };
 const XBTC = `<svg class="xbtc" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="#F7931A"/><path d="M19 14v20M19 14h7.5a4.5 4.5 0 0 1 0 9H19M19 23h8.5a5.5 5.5 0 0 1 0 11H19M22 10.5v3.5M26 10.5v3.5M22 34v3.5M26 34v3.5" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><line class="st" x1="9.5" y1="38.5" x2="38.5" y2="9.5" stroke="var(--err)" stroke-width="4.5" stroke-linecap="round"/></svg>`;
-function blockBanner() {
+// The last block that is not Bitcoin (its own record, docs/26) above the
+// last Bitcoin block; each dismissed on its own.
+function blockBanner() { return otherBlockBanner() + btcBlockBanner(); }
+function btcBlockBanner() {
   const b = info?.lastBlock; if (!b) return "";
   const key = blkKey(b);
   try { if (localStorage.getItem("blockSeen") === key) return ""; } catch (e) {}
-  if (b.otherChain) return otherBlockBanner(b);
   // The status, and the hash shortened; a link to the block for Bitcoin only.
   const stCls = b.status === "confirmed" ? "ok" : b.status === "orphaned" ? "err" : b.status === "pending" || b.status === "unknown" ? "warn" : "";
   const st = stCls ? `<div class="${stCls}" style="font-size:14px">${t("blk_st_" + b.status)}</div>` : "";
@@ -1636,13 +1638,13 @@ function blockBanner() {
 }
 /* Variant B (docs/26): neutral, no confetti, no explorer link, not in
    the block count; no chain named (the firmware cannot tell which). */
-function otherBlockBanner(b) {
-  const stCls = b.status === "confirmed" ? "ok" : b.status === "orphaned" ? "err" : b.status === "pending" || b.status === "unknown" ? "mute" : "";
-  const st = stCls ? `<div class="${stCls}" style="font-size:14px">${t("blk_st_" + b.status)}</div>` : "";
+function otherBlockBanner() {
+  const b = info?.lastOtherBlock; if (!b) return "";
+  try { if (localStorage.getItem("otherBlockSeen") === blkKey(b)) return ""; } catch (e) {}
   const hx = /^[0-9a-f]{64}$/.test(b.hash || "") ? b.hash : "", when = whenAt(b.time);
   return `<section class="card" style="display:flex;gap:16px;align-items:flex-start">${xbtc(blkKey(b))}<div style="display:flex;flex-direction:column;gap:10px;flex:1;min-width:0">
-    <h2 style="display:flex;align-items:center;flex-wrap:wrap;gap:4px">${t("blk_other_title")}<span class="nbchip">${t("coin_not_btc")}</span></h2><div style="font-size:15px">${esc(t("blk_h", {h: b.height}))}${when ? " · " + esc(when) : ""}</div><div class="mute" style="font-size:14px">${esc(t("blk_other_note"))}</div>${st}${hx ? `<div><span class="num mute" style="font-size:13px">${hx.slice(0, 8)}…${hx.slice(-12)}</span></div>` : ""}
-    <div class="actions" style="justify-content:flex-start"><button type="button" class="btn" data-act="blkdismiss">${t("crash_dismiss")}</button></div></div></section>`;
+    <h2 style="display:flex;align-items:center;flex-wrap:wrap;gap:4px">${t("blk_other_title")}<span class="nbchip">${t("coin_not_btc")}</span></h2><div style="font-size:15px">${esc(t("blk_h", {h: b.height}))}${when ? " · " + esc(when) : ""}</div><div class="mute" style="font-size:14px">${esc(t("blk_other_note"))}</div>${hx ? `<div><span class="num mute" style="font-size:13px">${hx.slice(0, 8)}…${hx.slice(-12)}</span></div>` : ""}
+    <div class="actions" style="justify-content:flex-start"><button type="button" class="btn" data-act="oblkdismiss">${t("crash_dismiss")}</button></div></div></section>`;
 }
 const blkTot = i => (i.blocksFoundTotal > 0 ? " · " + t("blk_total", {n: nf(i.blocksFoundTotal)}) : "") + (i.otherChainBlocksTotal > 0 ? " · " + t("blk_other_total", {n: nf(i.otherChainBlocksTotal)}) : "");
 /* Once per boot after a crash or a watchdog reset: a banner with the way to the diagnostics file. */
@@ -1849,6 +1851,7 @@ async function act(a) {
     if (a === "diag") { const l = document.createElement("a"); l.href = "/api/v1/diagnostics"; l.download = ""; l.click(); return; }
     if (a === "coredl") { const l = document.createElement("a"); l.href = "/api/v1/coredump"; l.download = ""; l.click(); return; }
     if (a === "blkdismiss") { const b = info?.lastBlock; try { if (b) localStorage.setItem("blockSeen", blkKey(b)); } catch (e) {} render(); return; }
+    if (a === "oblkdismiss") { const b = info?.lastOtherBlock; try { if (b) localStorage.setItem("otherBlockSeen", blkKey(b)); } catch (e) {} render(); return; }
     if (a === "crashdismiss") { try { localStorage.setItem("crashSeen", String(info?.bootId)); } catch (e) {} render(); return; }
     if (a === "dispreset") { await post("/api/system", {displayPages: PAGE_DEF, displayStartPage: "cockpit", cockpitBig: "hashrate", cockpitSlots: [], cockpitFooter: "pool-shares-ip", oledSlides: OLED_DEF, oledInterval: 4}); await load(true); toast(t("saved"), "ok"); previewTick(); return; }
     if (a === "logsave") { const b = new Blob([logText], {type: "text/plain"}); const u = URL.createObjectURL(b); const l = document.createElement("a"); l.href = u; l.download = `${info?.hostname || "warpaxe"}-log.txt`; l.click(); URL.revokeObjectURL(u); return; }

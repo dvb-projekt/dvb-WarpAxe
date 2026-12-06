@@ -510,12 +510,12 @@ pub fn watch_block() {
     ) else {
         return;
     };
-    // A block that is not Bitcoin may be on any chain: the pool's tip
-    // cannot tell whether it was orphaned (docs/26).
-    if b.other {
+    let ticker = stratum::active_coin();
+    // Work that cannot be told (no believable difficulty) judges no
+    // Bitcoin block either.
+    if tip.2 == coin::Seen::Unknown && coin::checks(&ticker) {
         return;
     }
-    let ticker = stratum::active_coin();
     if b.coin != coin::block_coin(&ticker, tip.2) {
         return;
     }

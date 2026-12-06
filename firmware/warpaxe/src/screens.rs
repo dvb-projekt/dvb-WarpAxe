@@ -502,7 +502,7 @@ impl Ui {
                 }
                 // The coin is BTC and the pool's work is not Bitcoin
                 // (docs/26): an amber bar along the bottom of every page.
-                if stratum::state().coin_check == "mismatch" {
+                if stratum::coin_mismatch() {
                     c.rect(0, H - 3, W, 3, gfx::WARN, 255);
                 }
                 Duration::from_millis(500)

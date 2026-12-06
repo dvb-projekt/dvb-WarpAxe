@@ -867,8 +867,8 @@ back at any time with `GET /api/v1/display/frame`.
   only count in `blockFound`), both
   kept across restarts; since v0.1.54 a block on work that is not
   Bitcoin while BTC is set counts in neither but in `otherChainFound`
-  and `otherChainBlocksTotal`, with `lastBlock.otherChain` true and
-  `coin` "not BTC" (docs/26), `poolsUnavailable` (no pool answers, since
+  and `otherChainBlocksTotal`, and is shown in `lastOtherBlock`
+  (`height`, `time`, `hash`), never in `lastBlock` (docs/26), `poolsUnavailable` (no pool answers, since
   v0.1.42; the chips are off for it, `chainStopped`, except on a board
   without chips, during a first start and while a self-test runs), and AxeOS's `hashrateMonitor` (per chip the
   hashrate from the chip's own counters, its domains — four, eight on the

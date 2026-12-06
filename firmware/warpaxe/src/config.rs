@@ -468,6 +468,7 @@ pub fn init(part: EspDefaultNvsPartition) -> anyhow::Result<()> {
     // last block's hash and status (about 200); both buffers with room.
     let mut buf = [0u8; 256];
     let mut info_buf = [0u8; 384];
+    let mut other_buf = [0u8; 256];
     let count = nvs
         .get_str(BLOCKS_KEY, &mut buf)
         .ok()
@@ -478,7 +479,12 @@ pub fn init(part: EspDefaultNvsPartition) -> anyhow::Result<()> {
         .ok()
         .flatten()
         .map(|s| s.trim_end_matches('\0'));
-    *BLOCKS.lock().unwrap() = blocks_from(count, info);
+    let other = nvs
+        .get_str(OTHER_BLOCK_KEY, &mut other_buf)
+        .ok()
+        .flatten()
+        .map(|s| s.trim_end_matches('\0'));
+    *BLOCKS.lock().unwrap() = blocks_from(count, info, other);
     *BEST_DIFF_F.lock().unwrap() = nvs
         .get_u64(BEST_F_KEY)
         .ok()
@@ -614,19 +620,20 @@ pub struct Blocks {
     pub n: u32,
     pub h: u64,
     pub t: u64,
-    /// The coin it was kept under: the ticker set, `BTC`, or `not BTC`
-    /// for a block on work that is not Bitcoin
+    /// The coin it was kept under: the ticker set, or `BTC`
     /// (`warpaxe_stratum::coin::block_coin`).
     pub coin: String,
     /// Blocks on work that is not Bitcoin while BTC is set (docs/26),
-    /// not in `n`.
+    /// not in `n`; the last of them is [`Blocks::other`], not `h`/`t`.
     /// Written only once there is one, so an older firmware's record is
     /// unchanged.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub o: u32,
-    /// The last block is one of those. From [`BlockInfo`].
+    /// The last block on work that is not Bitcoin, in a record of its
+    /// own ([`OTHER_BLOCK_KEY`]), so it never takes the place of the last
+    /// Bitcoin block.
     #[serde(skip)]
-    pub other: bool,
+    pub other: Option<OtherBlock>,
     /// The block's hash, hex, as explorers show it; empty for a block
     /// found before v0.1.42. From [`BlockInfo`], not part of this record.
     #[serde(skip)]
@@ -652,8 +659,18 @@ struct BlockInfo {
     hash: String,
     prev: String,
     status: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    other: bool,
+}
+
+/// The last block found on work that is not Bitcoin while BTC is set
+/// (docs/26): height, unix time (0 without a clock), its hash and its
+/// parent's, hex. One NVS string of its own; an older firmware does not
+/// read it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct OtherBlock {
+    pub h: u64,
+    pub t: u64,
+    pub hash: String,
+    pub prev: String,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -666,6 +683,7 @@ static BLOCKS: Mutex<Option<Blocks>> = Mutex::new(None);
 static RECENT_PARENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 const BLOCKS_KEY: &str = "blocks";
 const BLOCK_INFO_KEY: &str = "blockinfo";
+const OTHER_BLOCK_KEY: &str = "blockother";
 
 /// The blocks found so far, all time.
 pub fn blocks() -> Blocks {
@@ -673,15 +691,16 @@ pub fn blocks() -> Blocks {
 }
 
 /// The stored records as read at boot: the count, with the last block's
-/// hash and status where the second record is that block's.
-fn blocks_from(count: Option<&str>, info: Option<&str>) -> Option<Blocks> {
+/// hash and status where the second record is that block's, and the
+/// last block that is not Bitcoin.
+fn blocks_from(count: Option<&str>, info: Option<&str>, other: Option<&str>) -> Option<Blocks> {
     let mut b: Blocks = serde_json::from_str(count?).ok()?;
+    b.other = other.and_then(|s| serde_json::from_str(s).ok());
     if let Some(i) = info.and_then(|s| serde_json::from_str::<BlockInfo>(s).ok()) {
         if i.h == b.h && i.t == b.t {
             b.hash = i.hash;
             b.prev = i.prev;
             b.status = i.status;
-            b.other = i.other;
         }
     }
     Some(b)
@@ -689,8 +708,9 @@ fn blocks_from(count: Option<&str>, info: Option<&str>) -> Option<Blocks> {
 
 /// Count a found block and store it with its hash and its parent's
 /// (hex, as explorers show them), pending: two writes. `coin` is what
-/// it is kept under (`warpaxe_stratum::coin::block_coin`); `other` a
-/// block on work that is not Bitcoin, counted apart. `false`, and
+/// it is kept under (`warpaxe_stratum::coin::block_coin`). `other`: a
+/// block on work that is not Bitcoin, counted in `o` and kept in its own
+/// record ([`OtherBlock`]), the last Bitcoin block untouched. `false`, and
 /// nothing written or counted, for a find that is a block already on
 /// record or a leftover of one (`warpaxe_stratum::block::repeats`): on
 /// a chain at minimum difficulty (testnet4, regtest) every nonce meets
@@ -709,36 +729,53 @@ pub fn record_block(
         let mut g = BLOCKS.lock().unwrap();
         let b = g.get_or_insert_with(Blocks::default);
         let mut recent = RECENT_PARENTS.lock().unwrap();
-        let last = (b.n > 0 || b.o > 0).then(|| block::OnRecord {
+        if other {
+            // "not BTC" stands for any chain, so its height says nothing
+            // about the block before it: such a find is dropped only for
+            // a parent seen, also the stored one after a reboot.
+            let stored = b.other.as_ref().is_some_and(|o| o.prev == prev);
+            if stored || block::repeats(None, &recent, height, coin, prev) {
+                return false;
+            }
+            block::remember_parent(&mut recent, prev);
+            drop(recent);
+            b.o = b.o.saturating_add(1);
+            let o = OtherBlock {
+                h: height,
+                t: unix,
+                hash: hash.into(),
+                prev: prev.into(),
+            };
+            b.other = Some(o.clone());
+            let count = serde_json::to_string(&*b).ok();
+            drop(g);
+            if let Some(json) = count {
+                nvs_store(BLOCKS_KEY, &json);
+            }
+            if let Ok(json) = serde_json::to_string(&o) {
+                nvs_store(OTHER_BLOCK_KEY, &json);
+            }
+            return true;
+        }
+        let last = (b.n > 0).then(|| block::OnRecord {
             height: b.h,
             coin: &b.coin,
             prev: &b.prev,
             has_hash: !b.hash.is_empty(),
             orphaned: b.status == "orphaned",
         });
-        // "not BTC" stands for any chain, so its height says nothing
-        // about the block before it: such a find is dropped only for a
-        // parent seen.
-        let by_height = if other { None } else { last.as_ref() };
-        if block::repeats(by_height, &recent, height, coin, prev) {
+        if block::repeats(last.as_ref(), &recent, height, coin, prev) {
             return false;
         }
         block::remember_parent(&mut recent, prev);
         drop(recent);
-        if other {
-            b.o = b.o.saturating_add(1);
-        } else {
-            b.n += 1;
-        }
+        b.n += 1;
         b.h = height;
         b.t = unix;
         b.coin = coin.into();
-        b.other = other;
         b.hash = hash.into();
         b.prev = prev.into();
-        // The tip of the coin's work says nothing about another chain's
-        // block (`miner::watch_block`): its status stays unknown.
-        b.status = if other { "unknown" } else { "pending" }.into();
+        b.status = "pending".into();
         b.clone()
     };
     if let Ok(json) = serde_json::to_string(&b) {
@@ -775,7 +812,6 @@ fn store_block_info(b: &Blocks) {
         hash: b.hash.clone(),
         prev: b.prev.clone(),
         status: b.status.clone(),
-        other: b.other,
     };
     if let Ok(json) = serde_json::to_string(&info) {
         nvs_store(BLOCK_INFO_KEY, &json);

@@ -540,6 +540,9 @@ mod stratum {
         pub sv2: bool,
         pub coin_check: &'static str,
     }
+    pub fn coin_mismatch() -> bool {
+        crate::coin_mismatch()
+    }
     pub fn state() -> StratumState {
         StratumState {
             // Gamma on V1 with TLS, the Nerd boards on Sv2, as the test miners run.

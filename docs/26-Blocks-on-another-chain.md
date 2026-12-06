@@ -106,10 +106,15 @@ network difficulty (from nbits). It needs no network access.
 - A job at or above `BTC_FLOOR` (10 T) is Bitcoin. Bitcoin passed 10 T in
   2019; BCH, the largest of the others, is at about 0.5 T.
 - mutatrum's quarter rule is an extra test: a job below a quarter of the
-  highest difficulty seen on this connection is not Bitcoin. The
-  classifier starts over with each connection. The rule only matters
-  for a chain between 10 T and a quarter of Bitcoin's; no such chain
-  exists today.
+  highest difficulty seen on this connection (among jobs of 10 T and
+  more) is not Bitcoin. The classifier starts over with each connection.
+  The rule only matters for a chain between 10 T and a quarter of
+  Bitcoin's; no such chain exists today.
+- Bitcoin's difficulty rises by at most four times per retarget. A job
+  more than four times above the highest seen is `unknown` and changes
+  nothing; only a second such job in a row is believed and sets the new
+  level. One bad nbits from a pool or proxy therefore cannot turn every
+  Bitcoin job after it into "not Bitcoin".
 - A difficulty above `MAX_DIFFICULTY` (1e18, about 7,000 times
   Bitcoin's) is not believed: the job is `unknown` and does not raise the
   highest seen, so one bogus nbits from a pool cannot turn every real
@@ -159,47 +164,52 @@ not "as the main pool":
 
 - WarpAxe is for Bitcoin. A BTC user's fallback is checked from the
   first start, without a setting to touch.
-- A BCH user with a BCH fallback sees, while on the fallback, the
-  amounts in BTC, the hint "Pool sends no Bitcoin work", and a block
-  there as "not Bitcoin", until the fallback's coin is set. All of that
-  is true, nothing is hidden, and a block is still recorded.
+- A BCH user with a BCH fallback sees, while on the fallback, the hint
+  "Pool sends no Bitcoin work" and a block there as "not Bitcoin", until
+  the fallback's coin is set. Both are true, nothing is hidden, and a
+  block is still recorded. The amounts show without a unit (a CashAddr
+  worker with BTC set), and the payout check (docs/23) stays out while
+  on the fallback, because a BCH address does not count on BTC.
 
 ## A block that is not Bitcoin
 
 A find on a job that is not Bitcoin while BTC is set (`coin::other_chain`)
 is a block on another chain.
 
-- **Stored apart.** It is kept under the coin `not BTC`
-  (`coin::NOT_BTC`), so its height never counts against a Bitcoin
-  block's. BCH's height being above Bitcoin's must not make the next
-  Bitcoin block look like a leftover.
-  - It is counted in `o` (stored only once there is one), not in `n`.
-  - The last block's record carries `other: true`.
+- **Stored apart.** It is counted in `o` (in the count record, written
+  only once there is one), not in `n`, and kept in a record of its own
+  (NVS `blockother`: height, time, hash, parent). The last Bitcoin
+  block's record (`h`, `t`, `coin`, hash, status) stays as it is, so a
+  Qbit find after a real Bitcoin block never hides that block or stops
+  its status from being judged.
+  - Its coin key is `not BTC` (`coin::NOT_BTC`), never a ticker.
   - "not BTC" stands for any chain, so such a find is never dropped for
-    its height, only for a parent already recorded.
-  - A downgrade keeps `n` unchanged, and older firmware drops `o` the
-    next time it writes a block (it does not know the field; unknown
-    fields are not refused, so the records still read). If `n` > 0, the
-    older UI shows a last block that is not Bitcoin as a normal block
-    with "not BTC" as its coin and no explorer link.
-- **Its status** stays `unknown`: `miner::watch_block` does not judge
-  it, because the pool's tip says nothing about another chain. Bitcoin
-  blocks are judged only on Bitcoin work (`coin::block_coin` keys the
-  tip), so the tip of non-Bitcoin work never confirms or orphans a
+    its height, only for a parent already seen: the last few in RAM, and
+    the stored record's after a reboot.
+  - A downgrade keeps `n` and the last Bitcoin block unchanged; older
+    firmware does not read `blockother` and drops `o` the next time it
+    writes a block (unknown fields are not refused, so the records
+    still read). It never shows a block that is not Bitcoin.
+- **Its status** is not judged: the pool's tip says nothing about
+  another chain. A Bitcoin block is judged only on work classed
+  Bitcoin (`coin::block_coin` keys the tip; work that is not Bitcoin or
+  cannot be told is skipped), so such work never confirms or orphans a
   Bitcoin block.
 - **Event**: `block_other` (height, the job's network difficulty), in
   place of `block_found`: "block … found on work that is not Bitcoin
-  (network difficulty 2.10G): not a Bitcoin block, counted separately".
+  (network difficulty 2.10G), counted separately".
 - **Discord**: "⚠️ block on another chain at height …, difficulty …
   (network …): the pool sent work that is not Bitcoin, so this is not a
   Bitcoin block". The network difficulty is the job's own, not the
   current job's. No confetti emoji.
-- **API**: `lastBlock.otherChain`, `otherChainBlocksTotal` (stored) and
-  `otherChainFound` (RAM, like `blockFound`). `blocksFoundTotal` and
+- **API**: `lastOtherBlock` (`height`, `time`, `hash`; null until the
+  first), `otherChainBlocksTotal` (stored) and `otherChainFound` (RAM,
+  like `blockFound`). `lastBlock` stays the last Bitcoin block. `blocksFoundTotal` and
   `blockFound` count only the Bitcoin blocks (with another ticker set:
   every block, as before).
 - **Web UI, variant B**: a neutral banner, "Block on another chain",
-  with a red "not Bitcoin" chip, the height and the time. A gold ₿ is
+  with a red "not Bitcoin" chip, the height and the time, above the
+  Bitcoin block's banner and dismissed on its own. A gold ₿ is
   struck through by a red line and wobbles three times.
   - Under `prefers-reduced-motion` it stays still, struck.
   - The page is redrawn with every poll, so the animation runs on from
@@ -284,6 +294,10 @@ Most of what remains is the two display screens and the web UI's banner.
 - **A job not on record** (a find for an earlier session's job) goes by
   its difficulty alone, without the test-network mark: on a test network
   such a find is "not Bitcoin".
+- **A find right after a pool switch** is judged against the coin of
+  the pool in use when it is found, not when its job came. With two
+  pools on different tickers, a late find on the old pool's job can land
+  under the new pool's coin. A window of a second or so.
 - **Translations**: the strings in ES, FR, IT, PT, JA and ZH (web UI) and
   ES, FR, IT, PT (display) were written without a native-speaker
   review, which `tools/i18n-apply.py` asks for.

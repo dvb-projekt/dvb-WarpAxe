@@ -306,6 +306,16 @@ pub fn session_from(ip: &str) -> bool {
         .is_some_and(|s| s.connected && s.local_ip.as_deref() == Some(ip))
 }
 
+/// The coin is BTC and the pool's work is not Bitcoin (docs/26), without
+/// cloning the whole state (the LCD asks every frame).
+pub fn coin_mismatch() -> bool {
+    STATE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|s| s.coin_check == "mismatch")
+}
+
 /// Whether the session in use is on the fallback pool, without cloning
 /// the whole state (the probe thread asks every 5 s on a 4 KB stack).
 fn using_fallback() -> bool {

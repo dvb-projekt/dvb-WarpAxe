@@ -963,7 +963,7 @@ pub fn english(c: &str, p: &Map<String, Value>) -> Option<String> {
             g("h")
         ),
         "block_other" => format!(
-            "block {} found on work that is not Bitcoin (network difficulty {}): not a Bitcoin block, counted separately",
+            "block {} found on work that is not Bitcoin (network difficulty {}), counted separately",
             g("h"),
             g("d")
         ),
@@ -1404,7 +1404,7 @@ mod tests {
             (detail::block_found(54110, "FIX"), "block 54110 found (FIX)"),
             (
                 detail::block_other(204_400, "2.10G"),
-                "block 204400 found on work that is not Bitcoin (network difficulty 2.10G): not a Bitcoin block, counted separately",
+                "block 204400 found on work that is not Bitcoin (network difficulty 2.10G), counted separately",
             ),
             (
                 detail::coin_mismatch("535.0G"),
