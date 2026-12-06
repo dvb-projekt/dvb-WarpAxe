@@ -38,7 +38,7 @@ const PWM_F_POWER_ON: u8 = 0x17;
 /// (datasheet §6.17), so 46 at the PWM_F the init writes. Up to v0.1.52
 /// the percentage was mapped onto 0–63, as ESP-Miner does to this day
 /// (issue #1927): the fan ran up to 1.37× the duty shown and was at full
-/// duty from 73 %.
+/// duty from 74 %.
 pub const FAN_FULL_SCALE: u8 = 2 * PWM_F_POWER_ON;
 /// The highest fan setting the six-bit register holds (both parts).
 const FAN_SETTING_MAX: u8 = 63;
@@ -251,7 +251,7 @@ impl<I: I2c> Emc2101<I> {
     /// The fan's full scale is read from PWM_F (0x4D), not assumed: duty
     /// = fan setting / (2 · PWM_F), and at the power-up 0x17 that is 100 %
     /// from step 46. Mapped onto 0–63 instead, the fan ran up to 1.37×
-    /// the duty shown and saturated from 73 % (the same defect as
+    /// the duty shown and saturated from 74 % (the same defect as
     /// ESP-Miner issue #1927 for the EMC2101). A failed read of it falls
     /// back to the power-up 0x17 instead of failing the init: one bus
     /// hiccup there must not leave the board without its fan chip.

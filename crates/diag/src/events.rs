@@ -886,7 +886,7 @@ pub fn english(c: &str, p: &Map<String, Value>) -> Option<String> {
             g("c")
         ),
         "cores_silent" => format!(
-            "chip {}: no nonces from {} of its core groups (cores {})",
+            "chip {}: no nonces from {} of its core groups (groups {})",
             g("c"),
             g("n"),
             g("g")
@@ -1359,11 +1359,11 @@ mod tests {
             (detail::chip_silent(3), "chip 3 silent"),
             (
                 detail::cores_silent(0, 2, [17u8, 64].into_iter()),
-                "chip 0: no nonces from 2 of its core groups (cores 17 64)",
+                "chip 0: no nonces from 2 of its core groups (groups 17 64)",
             ),
             (
                 detail::cores_silent(1, 7, 100u8..107),
-                "chip 1: no nonces from 7 of its core groups (cores 100 101 102 103 104…)",
+                "chip 1: no nonces from 7 of its core groups (groups 100 101 102 103 104…)",
             ),
             (detail::cores_back(1, 128), "chip 1: all 128 core groups active again"),
             (detail::block_found(54110, "FIX"), "block 54110 found (FIX)"),
