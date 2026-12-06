@@ -198,7 +198,9 @@ pub fn start() {
         };
         let (v, by) = ask(&settings, &t, turn);
         let now = diag::uptime_s();
-        {
+        // What the planner keeps: a young miss is no verdict until its
+        // retry, a retry without a clear answer keeps the miss.
+        let kept = {
             let mut g = SHARED.lock().unwrap();
             // The settings changed while asking: the answer is for the
             // old ones.
@@ -212,7 +214,8 @@ pub fn start() {
                     g.planner.backoff_s()
                 );
             }
-        }
+            g.planner.verdict(&t.prev)
+        };
         log::info!(
             "lookup: {} {} ({by})",
             warpaxe_stratum::block::hash_hex(&t.prev),
@@ -222,8 +225,12 @@ pub fn start() {
                 Verdict::Unclear => "not checkable".into(),
             }
         );
-        stratum::lookup_shown(&t.prev, word(&settings, t.seen, v), Some((v, by)));
-        crate::miner::lookup_done(&t.prev, v);
+        let Some(kept) = kept else {
+            // Asked again in 30 s; the Pool card keeps "asking".
+            continue;
+        };
+        stratum::lookup_shown(&t.prev, word(&settings, t.seen, kept), Some((kept, by)));
+        crate::miner::lookup_done(&t.prev, kept);
     })
     .expect("lookup thread");
 }

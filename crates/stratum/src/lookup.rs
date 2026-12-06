@@ -474,6 +474,9 @@ struct Entry {
     verdict: Option<Verdict>,
     /// A young miss: asked again at this uptime.
     retry_at: Option<u64>,
+    /// The young miss's answer, held back until the retry: an explorer
+    /// a little behind must not show "not <coin>" in the meantime.
+    held: Option<Verdict>,
     asked: u8,
 }
 
@@ -513,6 +516,7 @@ impl Planner {
             first_seen: now,
             verdict: None,
             retry_at: None,
+            held: None,
             asked: 0,
         });
         self.entries.last_mut().unwrap()
@@ -524,9 +528,11 @@ impl Planner {
     }
 
     /// A block was found on work whose previous block is `prev`: asked
-    /// about even in a backoff, unless its verdict is known.
+    /// about even in a backoff, unless its verdict is known or its retry
+    /// is coming anyway.
     pub fn found_on(&mut self, prev: &[u8; 32], now: u64) {
-        let known = self.entry(prev, now).verdict.is_some();
+        let e = self.entry(prev, now);
+        let known = e.verdict.is_some() || e.retry_at.is_some();
         if !known && !self.found.contains(prev) {
             self.found.push(*prev);
         }
@@ -587,12 +593,18 @@ impl Planner {
         e.asked = e.asked.saturating_add(1);
         e.retry_at = None;
         if v == Verdict::NotFound && e.asked == 1 && now.saturating_sub(e.first_seen) < YOUNG_S {
+            // No verdict yet: the block may just not have reached the
+            // explorer.
             e.retry_at = Some(now + RETRY_S);
+            e.held = Some(v);
+            return;
         }
         // A retry that is unclear keeps the first answer.
-        if !(e.asked > 1 && v == Verdict::Unclear && e.verdict.is_some()) {
-            e.verdict = Some(v);
-        }
+        let first = e.held.take().or(e.verdict);
+        e.verdict = Some(match (v, first) {
+            (Verdict::Unclear, Some(f)) if e.asked > 1 => f,
+            _ => v,
+        });
     }
 
     /// The switch went off or the pool changed coin: forget everything.
@@ -943,5 +955,32 @@ mod tests {
         assert_eq!(p.next(Some(&e), t + 13), None);
         p.reset();
         assert_eq!(p.verdict(&c), None);
+    }
+
+    #[test]
+    fn a_young_miss_is_no_verdict_until_its_retry() {
+        let a = [1u8; 32];
+        let mut p = Planner::new();
+        p.seen(&a, 100);
+        assert_eq!(p.next(Some(&a), 100), Some(a));
+        p.done(&a, Verdict::NotFound, 102);
+        // Not "not <coin>" while the explorer may be behind.
+        assert_eq!(p.verdict(&a), None);
+        // A block found meanwhile waits for the retry, no extra lookup.
+        p.found_on(&a, 110);
+        assert_eq!(p.next(Some(&a), 110), None);
+        assert_eq!(p.next(Some(&a), 132), Some(a));
+        // A retry without a clear answer keeps the miss.
+        p.done(&a, Verdict::Unclear, 133);
+        assert_eq!(p.verdict(&a), Some(Verdict::NotFound));
+        assert_eq!(p.next(Some(&a), 200), None);
+        // A second miss is final.
+        let b = [2u8; 32];
+        p.seen(&b, 300);
+        assert_eq!(p.next(Some(&b), 300), Some(b));
+        p.done(&b, Verdict::NotFound, 301);
+        assert_eq!(p.next(Some(&b), 331), Some(b));
+        p.done(&b, Verdict::NotFound, 332);
+        assert_eq!(p.verdict(&b), Some(Verdict::NotFound));
     }
 }
