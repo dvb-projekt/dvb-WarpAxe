@@ -546,7 +546,11 @@ mod stratum {
     pub fn state() -> StratumState {
         StratumState {
             // Gamma on V1 with TLS, the Nerd boards on Sv2, as the test miners run.
-            pool: if crate::board::gamma() {
+            // A neutral host for the coin check's shot: WarpPool always
+            // sends Bitcoin work.
+            pool: if crate::coin_mismatch() {
+                "stratum.example.com:3333"
+            } else if crate::board::gamma() {
                 "pool.warppool.org:3334"
             } else {
                 "pool.warppool.org:3336"
