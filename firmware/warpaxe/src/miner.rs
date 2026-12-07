@@ -1705,8 +1705,11 @@ fn run(mut uart: ChipUart) {
                 }
                 let flags = &flags[..usize::from(n).min(flags.len())];
                 // Work going out right now, not just a chain past bring-up:
-                // with the pool down a chip shows nothing either way.
+                // with the pool down a chip shows nothing either way. No
+                // pool job is no work at once: a BM1373 runs dry within a
+                // second, long before its work timeout (Chain::no_work).
                 let working = chain.accepting_work()
+                    && stratum::has_work()
                     && last_work.is_some_and(|t| {
                         t.elapsed() < Duration::from_micros(chain.work_timeout_us())
                     });
