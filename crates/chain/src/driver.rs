@@ -1497,8 +1497,7 @@ impl Chain {
         };
         // Only while the chips have something to do, and the host has
         // work for them.
-        if self.starved_since_us.is_some()
-            || now_us.saturating_sub(last) >= self.work_timeout_us()
+        if self.starved_since_us.is_some() || now_us.saturating_sub(last) >= self.work_timeout_us()
         {
             return;
         }

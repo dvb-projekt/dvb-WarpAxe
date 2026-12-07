@@ -182,7 +182,12 @@ impl LoneSilence {
         }
         if let Some(idle) = self.idle_since.take() {
             let gap = now_s.saturating_sub(idle);
-            for t in self.silent_since.iter_mut().chain(self.back_since.iter_mut()).flatten() {
+            for t in self
+                .silent_since
+                .iter_mut()
+                .chain(self.back_since.iter_mut())
+                .flatten()
+            {
                 *t = t.saturating_add(gap);
             }
         }
@@ -313,7 +318,7 @@ mod tests {
         assert!(at > SILENT_S && at < SILENT_S + 4 * 30 + 30, "at {at}");
     }
 
-        #[test]
+    #[test]
     fn restarts_are_an_hour_apart_over_all_chips() {
         let mut p = LoneSilence::new();
         assert_eq!(
