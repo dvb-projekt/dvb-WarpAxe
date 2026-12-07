@@ -110,5 +110,6 @@
  "not Bitcoin": "pas Bitcoin",
  "Not counted as a block": "Non compté comme bloc",
  "Pool sends": "Le pool envoie",
- "no Bitcoin work": "pas de travail Bitcoin"
+ "no Bitcoin work": "pas de travail Bitcoin",
+ "POOL NOT BTC": "POOL PAS BTC"
 }

@@ -328,14 +328,14 @@ fn update(f: impl FnOnce(&mut StratumState)) {
     f(s);
 }
 
-/// A fresh job from the newest notify: a new extranonce2 every call, so
-/// re-submitting work to the chips never repeats a nonce space.
 /// A pool job is there to build work from (none between sessions:
 /// the pool dropped, a reconnect or a fallback switch under way).
 pub fn has_work() -> bool {
     NOTIFY.lock().unwrap().is_some()
 }
 
+/// A fresh job from the newest notify: a new extranonce2 every call, so
+/// re-submitting work to the chips never repeats a nonce space.
 pub fn next_job() -> Option<(Job, u64, u64)> {
     let g = NOTIFY.lock().unwrap();
     let (feed, seq, clean_seq, diff, seen) = g.as_ref()?;

@@ -69,6 +69,9 @@ pub struct LoneSilence {
     back_since: [Option<u64>; MAX_CHIPS],
     given_up: [bool; MAX_CHIPS],
     last_restart: Option<u64>,
+    /// Since when no work has gone out: both clocks above stand still
+    /// and move on by the gap once work goes out again.
+    idle_since: Option<u64>,
     /// Chips on the chain at the last look: a chain that came back with
     /// another count numbers its chips differently.
     chips: usize,
@@ -95,6 +98,7 @@ impl LoneSilence {
             back_since: [None; MAX_CHIPS],
             given_up: [false; MAX_CHIPS],
             last_restart: None,
+            idle_since: None,
             chips: 0,
             point: None,
             offsets: [0; MAX_CHIPS],
@@ -159,8 +163,8 @@ impl LoneSilence {
     /// One look at the chain. `silent` holds the watchdog's flag per chip
     /// on the chain; `working` says work is going out right now (pool up,
     /// chain past its bring-up). Without work a chip shows nothing either
-    /// way, so both clocks stop: the silence and the hour of running
-    /// after a restart. The all-chips case is not this policy's: it
+    /// way, so both clocks stop (they pause and go on with the work):
+    /// the silence and the hour of running after a restart. The all-chips case is not this policy's: it
     /// returns nothing then.
     pub fn observe(&mut self, now_s: u64, working: bool, silent: &[bool]) -> Option<Verdict> {
         let n = silent.len().min(MAX_CHIPS);
@@ -169,9 +173,22 @@ impl LoneSilence {
             self.back_since = [None; MAX_CHIPS];
             self.chips = n;
         }
+        if !working {
+            // Paused, not cleared: a pool that reconnects more often
+            // than every ten minutes must not keep a dead chip's count
+            // from ever reaching its end.
+            self.idle_since.get_or_insert(now_s);
+            return None;
+        }
+        if let Some(idle) = self.idle_since.take() {
+            let gap = now_s.saturating_sub(idle);
+            for t in self.silent_since.iter_mut().chain(self.back_since.iter_mut()).flatten() {
+                *t = t.saturating_add(gap);
+            }
+        }
         let all = n > 0 && silent[..n].iter().all(|&s| s);
         for (i, &s) in silent[..n].iter().enumerate() {
-            if !working || all {
+            if all {
                 self.silent_since[i] = None;
                 self.back_since[i] = None;
             } else if s {
@@ -279,6 +296,24 @@ mod tests {
     }
 
     #[test]
+    fn short_pool_gaps_pause_the_count_without_starting_it_over() {
+        let mut p = LoneSilence::new();
+        // Silent chip 3; the pool drops for 30 s every five minutes.
+        let mut t = 0;
+        let mut seen = None;
+        while seen.is_none() && t < 3000 {
+            let working = t % 300 >= 30;
+            seen = p.observe(t, working, &one(3)).map(|v| (t, v));
+            t += 1;
+        }
+        // Before, each gap started the count over and it never ended.
+        // Now the restart comes after 600 s of work, later by the gaps.
+        let (at, v) = seen.expect("the count must reach its end");
+        assert_eq!(v, Verdict::Restart { chip: 3 });
+        assert!(at > SILENT_S && at < SILENT_S + 4 * 30 + 30, "at {at}");
+    }
+
+        #[test]
     fn restarts_are_an_hour_apart_over_all_chips() {
         let mut p = LoneSilence::new();
         assert_eq!(
@@ -379,17 +414,15 @@ mod tests {
             assert_eq!(p.observe(t, false, &EIGHT_OK), None);
         }
         assert_eq!(p.tries[4], 1);
-        // A chip already silent when the pool drops: its clock stops too.
+        // A chip already silent when the pool drops: its clock stops too,
+        // and goes on from where it stood once work goes out again.
         let t0 = 602 + 2 * SPACING_S;
         assert!(run(&mut p, t0, t0 + 300, &one(2)).is_empty());
         for t in t0 + 301..=t0 + 2000 {
             assert_eq!(p.observe(t, false, &one(2)), None);
         }
         let v = run(&mut p, t0 + 2001, t0 + 2001 + SILENT_S, &one(2));
-        assert_eq!(
-            v,
-            vec![(t0 + 2001 + SILENT_S, Verdict::Restart { chip: 2 })]
-        );
+        assert_eq!(v, vec![(t0 + 2300, Verdict::Restart { chip: 2 })]);
     }
 
     #[test]

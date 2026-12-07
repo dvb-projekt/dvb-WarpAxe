@@ -2633,7 +2633,7 @@ fn oled_other_block(o: &mut Oled, height: u64, t: f32) {
         o.pixel(x + 1, y, true);
     }
     oled_text(o, 33, 1, &oled_str(l("OTHER CHAIN", "ANDERE CHAIN")));
-    oled_text(o, 33, 12, &format!("BLOCK {height}"));
+    oled_text(o, 33, 12, &format!("{} {height}", oled_str(l("BLOCK", "BLOCK"))));
     let not: String = oled_str(l("not Bitcoin", "kein Bitcoin")).chars().take(15).collect();
     oled_text(o, 33, 23, &not);
 }
@@ -2641,7 +2641,7 @@ fn oled_other_block(o: &mut Oled, height: u64, t: f32) {
 /// The OLED's short word on the coin check (docs/26): `POOL NOT BTC`
 /// while the coin is BTC and the pool's work is not Bitcoin.
 fn oled_coin_line(st: &stratum::StratumState) -> Option<String> {
-    (st.coin_check == "mismatch").then(|| "POOL NOT BTC".to_string())
+    (st.coin_check == "mismatch").then(|| oled_str(l("POOL NOT BTC", "POOL KEIN BTC")))
 }
 
 fn oled_text(o: &mut Oled, x: i32, y: i32, s: &str) {

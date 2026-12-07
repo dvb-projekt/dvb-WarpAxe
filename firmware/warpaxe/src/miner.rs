@@ -419,6 +419,10 @@ pub fn reg_scan() -> Option<RegScan> {
 /// that meets the target on the parent of the block already recorded,
 /// or at its height unless that one was orphaned
 /// (`config::record_block`): at minimum difficulty that is every nonce.
+///
+/// Kept out of line: its formatting must not grow the mining loop's
+/// frame (see STACK_BYTES).
+#[inline(never)]
 pub fn block_found(job_id: &str, nbits: u32, height: u64, hash: &[u8; 32], prev: &[u8; 32]) {
     let seen = stratum::job_seen(job_id, nbits);
     let ticker = stratum::active_coin();
@@ -516,7 +520,11 @@ pub fn watch_block() {
     if tip.2 == coin::Seen::Unknown && coin::checks(&ticker) {
         return;
     }
-    if b.coin != coin::block_coin(&ticker, tip.2) {
+    // A block recorded before v0.1.54 may carry the ticker as it was
+    // typed then (empty, "btc"): any spelling of BTC is Bitcoin.
+    let want = coin::block_coin(&ticker, tip.2);
+    let same = if want == "BTC" { coin::checks(&b.coin) } else { b.coin == want };
+    if !same {
         return;
     }
     let Some(next) = block::judge(&hash, b.h, now, &tip.0, tip.1) else {

@@ -121,9 +121,12 @@ network difficulty (from nbits). It needs no network access.
   2019; BCH, the largest of the others, is at about 0.5 T.
 - mutatrum's quarter rule is an extra test: a job below a quarter of the
   highest difficulty seen on this connection (among jobs of 10 T and
-  more) is not Bitcoin. The classifier starts over with each connection.
-  The rule only matters for a chain between 10 T and a quarter of
-  Bitcoin's; no such chain exists today.
+  more) is `unknown`, not "not Bitcoin". The classifier starts over with
+  each connection. No chain between 10 T and a quarter of Bitcoin's
+  exists today, and the first job of a connection has no rise check
+  (below): one bogus first nbits would otherwise have made every real
+  Bitcoin job after it "not Bitcoin" until the next reconnect (audit of
+  7 Dec). So no job of 10 T or more is ever called another chain's.
 - Bitcoin's difficulty rises by at most four times per retarget. A job
   more than four times above the highest seen is `unknown` and changes
   nothing; only a second such job in a row is believed and sets the new

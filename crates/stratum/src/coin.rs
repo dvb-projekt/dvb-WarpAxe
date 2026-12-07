@@ -14,8 +14,11 @@
 //! of it, BSV, eCash, Qbit, DigiByte and FixedCoin far below. A job at
 //! or above [`BTC_FLOOR`], and not below a quarter of the highest
 //! difficulty seen on the connection (mutatrum's rule: a real retarget
-//! never drops by more than three quarters), is Bitcoin; anything else
-//! is not. A job on a Bitcoin test network that pays the miner's own
+//! never drops by more than three quarters), is Bitcoin; one below
+//! the floor is not. One at or above the floor but below the quarter
+//! rule is not believed (unknown, which counts as Bitcoin for a find):
+//! no other chain is that high, and a real Bitcoin job must never read
+//! as another chain's. A job on a Bitcoin test network that pays the miner's own
 //! test address is Bitcoin whatever its difficulty. Which other chain
 //! a job is for is not told: no service on the internet is asked.
 
@@ -26,7 +29,8 @@ pub const BTC_FLOOR: f64 = 10e12;
 /// Above this a job's difficulty is not believed (Bitcoin is near 1.5e14
 /// in late 2026): one bogus nbits from a pool must not lift the highest
 /// difficulty seen so far that every real Bitcoin job after it falls
-/// below the quarter rule.
+/// below the quarter rule (which then makes them unknown, not "not
+/// Bitcoin", but still clears the dashboard's check).
 pub const MAX_DIFFICULTY: f64 = 1e18;
 
 /// The pool's work is checked: the ticker is BTC (trimmed, any case) or
@@ -127,10 +131,14 @@ impl Classifier {
         }
         self.rise = 0;
         self.highest = self.highest.max(difficulty);
+        // mutatrum's quarter rule. A job of 10 T or more below a quarter
+        // of the highest is not believed either way: no other chain is
+        // that high, and a bogus first nbits (no rise check yet) must
+        // never turn real Bitcoin jobs into "not Bitcoin".
         if difficulty * 4.0 >= self.highest {
             Seen::Bitcoin
         } else {
-            Seen::NotBitcoin
+            Seen::Unknown
         }
     }
 }
@@ -363,7 +371,13 @@ mod tests {
         // Two in a row are what the pool sends: the new level holds.
         assert_eq!(c.job(1e17, false), Seen::Unknown);
         assert_eq!(c.job(1e17, false), Seen::Bitcoin);
-        assert_eq!(c.job(btc, false), Seen::NotBitcoin);
+        // Below a quarter of it, a job of 10 T or more is not believed,
+        // so a real Bitcoin job is never called "not Bitcoin".
+        assert_eq!(c.job(btc, false), Seen::Unknown);
+        // A bogus first job (no rise check yet) cannot do it either.
+        let mut c = Classifier::new();
+        assert_eq!(c.job(1e17, false), Seen::Bitcoin);
+        assert_eq!(c.job(btc, false), Seen::Unknown);
         // Jobs of other chains in between do not raise the level.
         let mut c = Classifier::new();
         assert_eq!(c.job(535e9, false), Seen::NotBitcoin);
@@ -371,14 +385,15 @@ mod tests {
     }
 
     #[test]
-    fn below_a_quarter_of_the_highest_on_the_connection_is_not_bitcoin() {
+    fn below_a_quarter_of_the_highest_on_the_connection_is_not_believed() {
         let mut c = Classifier::new();
         assert_eq!(c.job(145e12, false), Seen::Bitcoin);
         // A real retarget moves by less than that.
         assert_eq!(c.job(120e12, false), Seen::Bitcoin);
         assert_eq!(c.job(36.3e12, false), Seen::Bitcoin);
-        // A chain above the floor but at a fraction of Bitcoin's.
-        assert_eq!(c.job(36e12, false), Seen::NotBitcoin);
+        // Above the floor but at a fraction of the highest: no chain is
+        // there today, so it is not believed either way.
+        assert_eq!(c.job(36e12, false), Seen::Unknown);
         // A new connection starts over.
         let mut c = Classifier::new();
         assert_eq!(c.job(20e12, false), Seen::Bitcoin);
