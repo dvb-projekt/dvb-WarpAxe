@@ -51,7 +51,7 @@ crates that run under `cargo test` against a simulated chain and a scripted
 I²C bus, so most of the firmware is tested on a laptop before it touches a
 miner.
 
-> **Status: early (v0.1.54).** It mines 24/7 under WarpTune on five
+> **Status: pre-1.0 (v0.1.54).** It mines 24/7 under WarpTune on five
 > boards, one of each: Bitaxe Gamma (since 25 September), NerdQAxe++ (Rev
 > 6.1, on Stratum V2), NerdOCTAXE-γ (Rev 3.1, 6-phase regulator, since 28
 > September), NerdAxe Gaia and BitForge Nano (since 29 September); since
@@ -126,7 +126,7 @@ boards and have years of use by a large community; AxeOS has a scoreboard, theme
 the BAP accessory port and Wi-Fi setup over Bluetooth; NerdOS has two-factor
 login for updates, dual-pool mining, InfluxDB/Grafana export and alerts; ForgeOS
 has dual-pool mining, Wi-Fi and pool setup over Bluetooth, and share and
-self-test signals on the Nano's two LEDs. WarpAxe is early; if you need any of
+self-test signals on the Nano's two LEDs. WarpAxe is younger; if you need any of
 that, stay with the stock firmware. NerdOS's C++ firmware is feature-frozen
 since v1.1.3 (fixes only); its successor is
 [nerd-os-rs](https://github.com/shufps/nerd-os-rs), a rewrite in Rust that
