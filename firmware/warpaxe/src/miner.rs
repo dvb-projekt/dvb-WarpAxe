@@ -1552,6 +1552,11 @@ fn run(mut uart: ChipUart) {
                     && last_work.is_some_and(|t| {
                         t.elapsed() >= Duration::from_millis(u64::from(interval_ms))
                     });
+                // No pool job (between sessions): the silent-chip watch
+                // rests, the chips run dry within a second or two.
+                if !stratum::has_work() {
+                    chain.no_work(now);
+                }
                 if fresh || paced || chain.needs_work(now) {
                     let fetched = stratum::next_job().filter(|(_, seq, _)| {
                         gate.is_fresh(*seq) || paced || chain.needs_work(now)

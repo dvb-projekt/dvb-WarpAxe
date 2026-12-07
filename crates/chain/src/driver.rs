@@ -404,6 +404,10 @@ pub struct Chain {
     /// is not held against a chip.
     first_job_us: Option<u64>,
     last_job_us: Option<u64>,
+    /// Since when the host has had no work to give ([`Chain::no_work`]):
+    /// a pool that dropped. The silent-chip watch rests until the next
+    /// job, and that job moves the watch's clocks on by the whole gap.
+    starved_since_us: Option<u64>,
     /// The counter round in progress: next (chip, register index) to
     /// read, one per [`Chain::poll`]. See [`Chain::request_counters`].
     counter_cursor: Option<(u8, u8)>,
@@ -442,6 +446,7 @@ impl Chain {
             difficulty: config.difficulty,
             first_job_us: None,
             last_job_us: None,
+            starved_since_us: None,
             counter_cursor: None,
         }
     }
@@ -483,6 +488,7 @@ impl Chain {
         self.difficulty = config.difficulty;
         self.first_job_us = None;
         self.last_job_us = None;
+        self.starved_since_us = None;
         self.counter_cursor = None;
     }
 
@@ -510,6 +516,7 @@ impl Chain {
         self.difficulty = self.config.difficulty;
         self.first_job_us = None;
         self.last_job_us = None;
+        self.starved_since_us = None;
     }
 
     /// Coarse state.
@@ -648,6 +655,22 @@ impl Chain {
             u32::MAX,
         );
         u64::from(ms).saturating_mul(1000)
+    }
+
+    /// The host has no work to give (no pool job: the pool dropped, a
+    /// reconnect or a switch to the fallback is under way). Call it for
+    /// as long as that lasts; the first call counts.
+    ///
+    /// [`Chain::work_timeout_us`] is what a chip could scan of one job
+    /// at most, not what it does: a BM1373 on a Naja Duo (2026-12-07,
+    /// 327 MHz, timeout 52 s) returned no nonce from the first second
+    /// after its pool went away, and the watch called both chips silent
+    /// 21 s later. So the watch does not rely on the timeout here: it
+    /// rests until work is back, and none of the gap counts as silence.
+    pub fn no_work(&mut self, now_us: u64) {
+        if self.last_job_us.is_some() && self.starved_since_us.is_none() {
+            self.starved_since_us = Some(now_us);
+        }
     }
 
     /// The chips are, or are about to be, out of work.
@@ -882,9 +905,15 @@ impl Chain {
                 // for. Only the idle part moves the silent-chip watch
                 // on, so a gap just past a short timeout (tens of ms on
                 // the BM1397) barely counts.
-                let idle = now_us
+                let past_timeout = now_us
                     .saturating_sub(t)
                     .saturating_sub(self.work_timeout_us());
+                // A gap the host announced (`no_work`) counts whole.
+                let starved = self
+                    .starved_since_us
+                    .take()
+                    .map_or(0, |s| now_us.saturating_sub(s.max(t)));
+                let idle = past_timeout.max(starved);
                 if idle > 0 {
                     self.first_job_us = self
                         .first_job_us
@@ -1466,8 +1495,11 @@ impl Chain {
         let (Some(first), Some(last)) = (self.first_job_us, self.last_job_us) else {
             return;
         };
-        // Only while the chips have something to do.
-        if now_us.saturating_sub(last) >= self.work_timeout_us() {
+        // Only while the chips have something to do, and the host has
+        // work for them.
+        if self.starved_since_us.is_some()
+            || now_us.saturating_sub(last) >= self.work_timeout_us()
+        {
             return;
         }
         for i in 0..usize::from(self.chip_count) {

@@ -2265,6 +2265,62 @@ fn a_pause_in_work_is_not_counted_as_silence() {
     assert!(!b.has(|e| *e == Event::ChipSilent { index: 0 }));
 }
 
+/// A pool that drops while the chips still count as having work: on a
+/// Naja Duo (BM1373, 2026-12-07) the chips returned no nonce from the
+/// first second without a new job, though the work timeout said 52 s,
+/// and the watch called both silent 21 s later. The host now says it
+/// has no work (`no_work`), and the watch rests until work is back.
+#[test]
+fn a_dropped_pool_is_not_silence_while_the_timeout_runs() {
+    let run = |announce: bool| {
+        let mut b = Bench::new(
+            2,
+            Config {
+                min_silence_us: 20_000_000,
+                ..Bench::config()
+            },
+        );
+        b.run_until_ready(20_000);
+        b.mine_ms(3_000);
+        assert!(b.drv.chips()[0].nonces > 0 && b.drv.chips()[1].nonces > 0);
+        // The pool is gone: the chips run dry at once, well inside the
+        // work timeout, and the host has nothing to send for 30 s.
+        assert!(b.drv.work_timeout_us() > 60_000_000);
+        for i in 0..2 {
+            b.uart
+                .sim
+                .chip_mut(i)
+                .inject(Fault::NoResponse { for_us: 30_000_000 });
+        }
+        for _ in 0..30_000 {
+            if announce {
+                let now = b.now;
+                b.drv.no_work(now);
+            }
+            b.run_ms(1);
+        }
+        b.mine_ms(200);
+        b
+    };
+    // Without the host's word the gap reads as silence (what the Naja
+    // Duo showed) ...
+    let b = run(false);
+    assert_eq!(b.count(|e| matches!(e, Event::ChipSilent { .. })), 2);
+    // ... with it, nothing, and the gap is not held against the chips.
+    let mut b = run(true);
+    assert_eq!(b.count(|e| matches!(e, Event::ChipSilent { .. })), 0);
+    b.mine_ms(5_000);
+    assert_eq!(b.count(|e| matches!(e, Event::ChipSilent { .. })), 0);
+    // A chip that stays quiet after work is back is still caught.
+    b.uart
+        .sim
+        .chip_mut(1)
+        .inject(Fault::HangAbove { hz: 400_000_000 });
+    b.mine_ms(25_000);
+    assert!(b.has(|e| *e == Event::ChipSilent { index: 1 }));
+    assert!(!b.has(|e| *e == Event::ChipSilent { index: 0 }));
+}
+
 #[test]
 fn a_hung_chip_is_caught_where_a_job_lasts_less_than_the_submit_interval() {
     // On the BM1397 a job lasts tens of milliseconds, so the 100 ms
