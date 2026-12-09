@@ -182,7 +182,20 @@ pub fn cable_gone(v4: Option<&str>, v6: &[String]) {
         return;
     }
     let pkt = goodbye(&names, &addrs);
-    match UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)) {
+    // Bound to the station's address: ESP-IDF's lwIP routes a packet by
+    // its source (`ip4_route_src_hook`), and a multicast one unbound goes
+    // to lwIP's default netif, which right after the cable went may not
+    // be the station yet (on the .41 a goodbye sent unbound did not clear
+    // the router's cache). Without the station there is no one left to
+    // tell.
+    let Some(sta) = super::state()
+        .wifi_ip
+        .and_then(|a| a.parse::<Ipv4Addr>().ok())
+    else {
+        RECHECK.store(true, Ordering::Release);
+        return;
+    };
+    match UdpSocket::bind(SocketAddrV4::new(sta, 0)) {
         Ok(s) => {
             let _ = s.set_multicast_ttl_v4(255);
             let to = SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353);
