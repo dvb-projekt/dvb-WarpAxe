@@ -298,6 +298,9 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
     let mut down_since: Option<Instant> = None;
     // The cable's IPv6 link-local address was created for this link-up.
     let mut ip6_started = false;
+    // The cable's IPv6 addresses beyond the link while it has an IPv4
+    // address too (then IPv6 goes over the cable, `net::ip6route`).
+    let mut ip6: Vec<String> = Vec::new();
     loop {
         let link = eth.is_connected().unwrap_or(false);
         let now_ip = if link {
@@ -326,6 +329,33 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
         // (a router answering for the station's addresses renames the
         // miner, `net::mdns`). Once per link-up, retried while the netif
         // is not up yet.
+        let now_ip6: Vec<String> = if link && now_ip.is_some() && crate::config::get().ipv6 {
+            super::ip6route::addresses("ETH_DEF")
+                .iter()
+                .map(|a| a.to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if now_ip6 != ip6 {
+            super::ip6route::set_cable((!now_ip6.is_empty()).then(|| eth.netif().handle()));
+            if now_ip6.is_empty() {
+                // A pool session that left from a cable address is dead
+                // with it, as over IPv4 below.
+                let st = crate::stratum::state();
+                if st.connected && st.local_ip.as_ref().is_some_and(|l| ip6.contains(l)) {
+                    crate::stratum::move_session(
+                        "the pool session was on the Ethernet cable's IPv6 address, which is gone",
+                    );
+                }
+            }
+            // Addresses that came after the cable's IPv4 one: the move
+            // below gets another look at a session over IPv6.
+            if ip6.is_empty() {
+                moved = false;
+            }
+            ip6 = now_ip6;
+        }
         if link && !ip6_started && crate::config::get().ipv6 {
             // SAFETY: the netif lives as long as `eth`.
             if unsafe { sys::esp_netif_create_ip6_linklocal(eth.netif().handle()) } == 0 {
@@ -454,11 +484,10 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
         if let (Some(a), Some(t)) = (&ip, ip_since) {
             if !moved && t.elapsed() >= SETTLE {
                 let st = crate::stratum::state();
-                // `local_ip` is IPv4 only (`Link::local_ip`). A session over
-                // IPv6 runs on Wi-Fi in any case: only the station gets an
-                // IPv6 address (net/wifi.rs), the cable none, so a cable
-                // that comes or goes never concerns it.
-                if st.connected && st.local_ip.as_deref().is_some_and(|l| l != a.as_str()) {
+                // A session over IPv6 moves too once IPv6 goes over the
+                // cable (`net::ip6route`): it left from a station address.
+                let on_cable = |l: &str| l == a.as_str() || ip6.iter().any(|x| x == l);
+                if st.connected && st.local_ip.as_deref().is_some_and(|l| !on_cable(l)) {
                     crate::stratum::move_session(&format!(
                         "the pool session runs over {} and the Ethernet cable has held {a} for {} s: moving it",
                         st.local_ip.as_deref().unwrap_or("?"),
@@ -470,6 +499,18 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// The name the cable asks DHCP with: the mDNS label plus `-eth`, at
+/// most 63 bytes. A router that answers `<DHCP name>.local` itself
+/// (FRITZ!OS) would otherwise answer the miner's mDNS name with the
+/// cable's address too, also long after the cable is gone, and the mDNS
+/// component, which loses to an address above its own, renames the miner
+/// (`net::mdns`; .41, 2026-12-09).
+pub fn dhcp_name(label: &str) -> String {
+    let mut base = label.to_string();
+    base.truncate(63 - "-eth".len());
+    format!("{}-eth", base.trim_end_matches('-'))
 }
 
 /// Negotiated speed (Mbit/s) and duplex, from the driver.

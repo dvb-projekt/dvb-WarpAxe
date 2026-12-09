@@ -171,9 +171,24 @@ fn keep_name(wanted: &str) {
             continue;
         }
         log::info!("mdns: asking for {wanted}.local again");
-        if let Some(m) = MDNS.lock().unwrap().as_mut() {
-            if let Err(e) = m.set_hostname(wanted) {
-                log::warn!("mdns: {wanted}: {e}");
+        // The component queues the request without waiting and answers
+        // ESP_ERR_NO_MEM when its queue is full (seen on the .41 while
+        // packets for the name came in from three hosts): a few more
+        // tries a second apart.
+        for attempt in 1..=5 {
+            let r = match MDNS.lock().unwrap().as_mut() {
+                Some(m) => m.set_hostname(wanted),
+                None => break,
+            };
+            match r {
+                Ok(()) => break,
+                Err(e) if attempt < 5 && e.code() == sys::ESP_ERR_NO_MEM => {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                Err(e) => {
+                    log::warn!("mdns: {wanted}: {e}");
+                    break;
+                }
             }
         }
         renamed_at = None;

@@ -12,6 +12,7 @@
 pub mod dial;
 pub mod eth;
 pub mod http;
+pub mod ip6route;
 pub mod mdns;
 pub mod static_ip;
 pub mod usb;

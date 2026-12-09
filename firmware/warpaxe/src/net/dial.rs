@@ -109,29 +109,15 @@ fn is_ula(a: &Ipv6Addr) -> bool {
     (a.segments()[0] & 0xfe00) == 0xfc00
 }
 
-/// The station's IPv6 addresses that reach beyond the link: global
-/// unicast and unique local (fc00::/7), not link-local.
+/// Our IPv6 addresses that reach beyond the link (global unicast and
+/// unique local): the Ethernet cable's while IPv6 goes over it
+/// (`net::ip6route`), else the station's.
 pub fn global_ipv6() -> Vec<Ipv6Addr> {
-    let key = CString::new("WIFI_STA_DEF").unwrap();
-    let netif = unsafe { sys::esp_netif_get_handle_from_ifkey(key.as_ptr()) };
-    if netif.is_null() {
-        return Vec::new();
+    if super::ip6route::over_cable() {
+        super::ip6route::addresses("ETH_DEF")
+    } else {
+        super::ip6route::addresses("WIFI_STA_DEF")
     }
-    // ESP-IDF writes up to LWIP_IPV6_NUM_ADDRESSES entries, unbounded.
-    const N: usize = sys::LWIP_IPV6_NUM_ADDRESSES as usize;
-    let mut buf: [sys::esp_ip6_addr_t; N] = unsafe { core::mem::zeroed() };
-    let n = unsafe { sys::esp_netif_get_all_preferred_ip6(netif, buf.as_mut_ptr()) };
-    buf.iter()
-        .take(n.clamp(0, N as i32) as usize)
-        .map(|a| {
-            let mut b = [0u8; 16];
-            for (i, w) in a.addr.iter().enumerate() {
-                b[i * 4..i * 4 + 4].copy_from_slice(&w.to_ne_bytes());
-            }
-            Ipv6Addr::from(b)
-        })
-        .filter(|a| (a.segments()[0] & 0xffc0) != 0xfe80 && !a.is_unspecified())
-        .collect()
 }
 
 /// Every address of `host` for `family`, at most [`PER_FAMILY`].
@@ -177,7 +163,7 @@ fn lookup(host: &str, port: u16, family: u32, numeric: bool) -> Vec<Cand> {
 }
 
 /// An lwIP sockaddr (len, family, port, address) as a `SocketAddr`.
-fn decode(raw: &[u8; 28]) -> Option<SocketAddr> {
+pub(crate) fn decode(raw: &[u8; 28]) -> Option<SocketAddr> {
     let port = u16::from_be_bytes([raw[2], raw[3]]);
     match u32::from(raw[1]) {
         sys::AF_INET => Some(SocketAddr::new(

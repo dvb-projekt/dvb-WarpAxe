@@ -113,8 +113,13 @@ In `main.rs`, after the USB netif and before Wi-Fi (`set_step("ETHERNET")`):
      sets a MAC on its own only for the internal EMAC; a SPI MAC keeps
      00:00:00:00:00:00 unless the driver is told one, and the W5500's MAC
      filter would then drop every unicast frame (the audit's first find);
-   - the netif: `ETH_DEF`, DHCP client with the miner's hostname, route
-     priority 110 (the Wi-Fi station's is 100, the USB netif's 30);
+   - the netif: `ETH_DEF`, DHCP client with the miner's hostname plus
+     `-eth` (since v0.1.55: a FRITZ!Box answers `<DHCP name>.local` itself,
+     and with the cable's address under the miner's own name the mDNS
+     component renamed the miner, `docs/17`), route priority 110 (the
+     Wi-Fi station's is 100, the USB netif's 30); with the IPv6 switch on
+     an IPv6 link-local address per link-up, and IPv6 connections go over
+     the cable while it holds an IPv4 and an IPv6 address (`docs/17`);
    - then a loop every second: link, address, speed and duplex into
      `net::state()`, log lines on every change. A link that holds no
      address for 60 s (a port without DHCP, an outage) gets the driver
@@ -231,7 +236,7 @@ NerdQAxe++ and the Octaxe rev 3.1 follow with the same list.
    for the first minutes.
 3. **Cable in**: `eth: link up, 100 Mbit/s full duplex`, then `eth:
    address 192.168.x.y, the default route is the cable`; the router's
-   DHCP list shows the miner's hostname on a new MAC; `ethStatus:
+   DHCP list shows the miner's hostname plus `-eth` on a new MAC; `ethStatus:
    "Connected!"`, `netInterface: "ethernet"`; the dashboard cell shows the
    plug and "100 Mbit/s", the pool page's corner "Ethernet · 100 Mbit/s".
    Open the web UI on the Ethernet address and on the Wi-Fi address: both

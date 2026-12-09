@@ -161,11 +161,29 @@ is logged (`http: <name> over IPv6 failed (...): over IPv4`).
   waits up to 10 s for the link-local address of each link with an IPv4
   address, a renamed miner asks for its own name again after 2 min
   (doubling up to an hour), and the Ethernet cable gets a link-local
-  address too (`net::eth`, once per link-up, with the switch on). That
-  starts SLAAC on the cable as well: the cable then holds a global address
-  of its own. The rules above still decide on the station's addresses
-  (`dial::global_ipv6`); which interface lwIP sends an IPv6 connection
-  out of when both have one is lwIP's choice.
+  address too (`net::eth`, once per link-up, with the switch on) and asks
+  DHCP as `<name>-eth`, so the router's own answer for the miner's name
+  never carries the cable's address (on the .41 it still did minutes
+  after the cable was pulled, and the miner lost its name to it).
+
+## Over the Ethernet cable
+
+Until v0.1.54 only the station had IPv6: a pool session over IPv6 stayed
+on Wi-Fi with the cable in. Since v0.1.55 the cable's link-local address
+starts SLAAC there too, and while the cable holds an IPv4 and an IPv6
+address beyond the link, IPv6 goes over the cable (`net::ip6route`):
+
+- the rules above decide on the cable's addresses (`dial::global_ipv6`,
+  also `ipv6Addresses` in the API and the web UI's own-/64 check);
+- lwIP's route hook (`CONFIG_LWIP_HOOK_IP6_ROUTE_CUSTOM`) sends a
+  connection with no source address yet, or one from a cable address, out
+  of the cable. Without it lwIP takes the first netif on the prefix or the
+  first router it learned, usually the station's;
+- a pool session that left from a station address moves to the cable
+  as over IPv4 (`net::eth`, 30 s after the cable's IPv4 address, or at
+  once when the cable's IPv6 addresses come later); one on a cable IPv6
+  address is ended when those addresses go, and the next session goes
+  over Wi-Fi.
 
 ## Privacy
 
