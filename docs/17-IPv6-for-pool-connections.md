@@ -164,7 +164,13 @@ is logged (`http: <name> over IPv6 failed (...): over IPv4`).
   address too (`net::eth`, once per link-up, with the switch on) and asks
   DHCP as `<name>-eth`, so the router's own answer for the miner's name
   never carries the cable's address (on the .41 it still did minutes
-  after the cable was pulled, and the miner lost its name to it).
+  after the cable was pulled, and the miner lost its name to it). The
+  router also keeps what it heard the miner announce over mDNS: after the
+  cable was pulled it answered the name with the cable's addresses for
+  over an hour (.41, 2026-12-09). So when the cable loses its address the
+  miner sends a goodbye for them (RFC 6762 10.1, TTL 0) over the link
+  that is left and asks for its name again three seconds later; a goodbye
+  sent by hand cleared the router's and the Pi's caches at once.
 
 ## Over the Ethernet cable
 

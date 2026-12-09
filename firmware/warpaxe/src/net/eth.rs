@@ -301,6 +301,8 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
     // The cable's IPv6 addresses beyond the link while it has an IPv4
     // address too (then IPv6 goes over the cable, `net::ip6route`).
     let mut ip6: Vec<String> = Vec::new();
+    // The cable's IPv6 addresses just lost, for the mDNS goodbye.
+    let mut gone6: Vec<String> = Vec::new();
     loop {
         let link = eth.is_connected().unwrap_or(false);
         let now_ip = if link {
@@ -340,6 +342,7 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
         if now_ip6 != ip6 {
             super::ip6route::set_cable((!now_ip6.is_empty()).then(|| eth.netif().handle()));
             if now_ip6.is_empty() {
+                gone6 = ip6.clone();
                 // A pool session that left from a cable address is dead
                 // with it, as over IPv4 below.
                 let st = crate::stratum::state();
@@ -373,6 +376,9 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
                 }
                 None => {
                     log::warn!("eth: address gone, the default route is Wi-Fi (if up)");
+                    // The router may still answer the miner's name with
+                    // the cable's addresses (`net::mdns`).
+                    super::mdns::cable_gone(ip.as_deref(), &std::mem::take(&mut gone6));
                     ip_since = None;
                     super::set_ip4(true, None);
                     link_since = link.then(Instant::now);

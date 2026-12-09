@@ -19,6 +19,8 @@
 //! A netif without a link-local address loses every such answer, so the
 //! Ethernet cable gets one too (`net::eth`).
 
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -28,6 +30,14 @@ use esp_idf_svc::sys;
 use crate::board;
 
 static MDNS: Mutex<Option<EspMdns>> = Mutex::new(None);
+
+/// The name asked for (the label of the configured hostname), once mDNS
+/// runs: the goodbye of [`cable_gone`] names it.
+static WANTED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Set by [`cable_gone`]: [`keep_name`] asks for the name again a few
+/// seconds later instead of waiting out its backoff.
+static RECHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// How long the start waits for the station's link-local address.
 const LINK_LOCAL_WAIT: Duration = Duration::from_secs(10);
@@ -80,6 +90,7 @@ pub fn start(hostname: String) {
             log::warn!("mdns: not announced: {e}");
             return;
         }
+        *WANTED.lock().unwrap() = Some(wanted.clone());
         keep_name(&wanted);
     })
     .expect("mdns thread");
@@ -145,6 +156,91 @@ fn wait_for_link_local() {
     }
 }
 
+/// The Ethernet cable lost its addresses (`net::eth`): send a goodbye
+/// (RFC 6762 10.1: the records with TTL 0) for the cable's IPv4 and IPv6
+/// addresses under the miner's name, over whatever link is left, and ask
+/// for the name again soon. The cable cannot take back its own records
+/// any more, and a FRITZ!Box answers them for over an hour from what it
+/// heard (.41, 2026-12-09); the station then loses its name to the
+/// cable's address. A goodbye from the Mac cleared them at once.
+pub fn cable_gone(v4: Option<&str>, v6: &[String]) {
+    let Some(wanted) = WANTED.lock().unwrap().clone() else {
+        return;
+    };
+    let mut names = vec![wanted];
+    if let Some(now) = hostname() {
+        if !names.contains(&now) {
+            names.push(now);
+        }
+    }
+    let addrs: Vec<std::net::IpAddr> = v4
+        .into_iter()
+        .chain(v6.iter().map(String::as_str))
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    if addrs.is_empty() {
+        return;
+    }
+    let pkt = goodbye(&names, &addrs);
+    match UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)) {
+        Ok(s) => {
+            let _ = s.set_multicast_ttl_v4(255);
+            let to = SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353);
+            // Twice, a quarter second apart (multicast is lossy).
+            for i in 0..2 {
+                if let Err(e) = s.send_to(&pkt, to) {
+                    log::warn!("mdns: goodbye not sent: {e}");
+                    break;
+                }
+                if i == 0 {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+            log::info!(
+                "mdns: goodbye for the cable's {} address(es) under {}",
+                addrs.len(),
+                names.join(", ")
+            );
+        }
+        Err(e) => log::warn!("mdns: goodbye not sent: {e}"),
+    }
+    RECHECK.store(true, Ordering::Release);
+}
+
+/// An mDNS response (authoritative, no questions) holding an A or AAAA
+/// record with TTL 0 and the cache-flush bit for each name and address.
+fn goodbye(names: &[String], addrs: &[std::net::IpAddr]) -> Vec<u8> {
+    let mut rrs = Vec::new();
+    let mut n: u16 = 0;
+    for name in names {
+        let mut label = Vec::new();
+        for part in [name.as_str(), "local"] {
+            label.push(part.len() as u8);
+            label.extend_from_slice(part.as_bytes());
+        }
+        label.push(0);
+        for a in addrs {
+            let (ty, data): (u16, Vec<u8>) = match a {
+                std::net::IpAddr::V4(x) => (1, x.octets().to_vec()),
+                std::net::IpAddr::V6(x) => (28, x.octets().to_vec()),
+            };
+            rrs.extend_from_slice(&label);
+            rrs.extend_from_slice(&ty.to_be_bytes());
+            rrs.extend_from_slice(&0x8001u16.to_be_bytes());
+            rrs.extend_from_slice(&0u32.to_be_bytes());
+            rrs.extend_from_slice(&(data.len() as u16).to_be_bytes());
+            rrs.extend_from_slice(&data);
+            n += 1;
+        }
+    }
+    let mut pkt = Vec::with_capacity(12 + rrs.len());
+    for w in [0u16, 0x8400, 0, n, 0, 0] {
+        pkt.extend_from_slice(&w.to_be_bytes());
+    }
+    pkt.extend_from_slice(&rrs);
+    pkt
+}
+
 /// Watches the announced name; after a rename by the component asks for
 /// `wanted` again, first after [`RETRY_FIRST`], then twice as long each
 /// time it is renamed again, up to [`RETRY_MAX`]. A name kept for a
@@ -154,8 +250,26 @@ fn keep_name(wanted: &str) {
     let mut renamed_at: Option<Instant> = None;
     let mut good_since = Instant::now();
     loop {
-        std::thread::sleep(CHECK_EVERY);
+        // CHECK_EVERY, cut short by a cable that went (`cable_gone`): a
+        // few seconds for the goodbye to reach the caches, then a new try
+        // whatever the backoff.
+        let mut waited = Duration::ZERO;
+        let mut recheck = false;
+        while waited < CHECK_EVERY {
+            std::thread::sleep(Duration::from_secs(1));
+            waited += Duration::from_secs(1);
+            if RECHECK.swap(false, Ordering::AcqRel) {
+                std::thread::sleep(Duration::from_secs(3));
+                recheck = true;
+                break;
+            }
+        }
         let Some(now) = hostname() else { continue };
+        // After a goodbye: one try now, and the backoff starts over.
+        let force = recheck && now != wanted;
+        if force {
+            backoff = RETRY_FIRST;
+        }
         if now == wanted {
             renamed_at = None;
             if good_since.elapsed() >= RETRY_MAX {
@@ -167,7 +281,7 @@ fn keep_name(wanted: &str) {
             log::warn!("mdns: announced as {now}.local, not {wanted}.local (name taken?)");
             Instant::now()
         });
-        if since.elapsed() < backoff {
+        if !force && since.elapsed() < backoff {
             continue;
         }
         log::info!("mdns: asking for {wanted}.local again");
