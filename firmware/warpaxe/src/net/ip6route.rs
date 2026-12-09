@@ -93,6 +93,12 @@ pub unsafe extern "C" fn lwip_hook_ip6_route(
         return n;
     }
     let netif = &*n;
+    // A netif going down (cable pulled, driver stopped) before the eth
+    // loop clears CABLE: lwIP's own rules.
+    let up = (sys::NETIF_FLAG_UP | sys::NETIF_FLAG_LINK_UP) as u8;
+    if netif.flags & up != up {
+        return core::ptr::null_mut();
+    }
     for i in 0..sys::LWIP_IPV6_NUM_ADDRESSES as usize {
         // ip6_addr_isvalid: preferred or deprecated (IP6_ADDR_VALID 0x10).
         if netif.ip6_addr_state[i] & 0x10 != 0 && netif.ip6_addr[i].u_addr.ip6.addr == s {

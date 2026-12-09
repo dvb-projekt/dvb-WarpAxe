@@ -39,7 +39,8 @@ static WANTED: Mutex<Option<String>> = Mutex::new(None);
 /// seconds later instead of waiting out its backoff.
 static RECHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// How long the start waits for the station's link-local address.
+/// How long the start waits, in all, for the link-local addresses of the
+/// links that have an IPv4 address.
 const LINK_LOCAL_WAIT: Duration = Duration::from_secs(10);
 /// A renamed miner asks for its own name again this long after the
 /// rename was seen, then after twice that, up to [`RETRY_MAX`].
@@ -123,7 +124,7 @@ fn link_local(key: &str) -> Option<std::net::Ipv6Addr> {
 /// Ethernet cable: `net::eth` creates one there too), so the component's
 /// first name check on it can compare against it.
 fn wait_for_link_local() {
-    if !crate::config::get().ipv6 {
+    if !crate::config::with(|c| c.ipv6) {
         return;
     }
     let n = super::state();
@@ -186,8 +187,8 @@ pub fn cable_gone(v4: Option<&str>, v6: &[String]) {
     // its source (`ip4_route_src_hook`), and a multicast one unbound goes
     // to lwIP's default netif, which right after the cable went may not
     // be the station yet (on the .41 a goodbye sent unbound did not clear
-    // the router's cache). Without the station there is no one left to
-    // tell.
+    // the router's cache, bound it did). Without the station there is no
+    // one left to tell.
     let Some(sta) = super::state()
         .wifi_ip
         .and_then(|a| a.parse::<Ipv4Addr>().ok())
@@ -221,7 +222,11 @@ pub fn cable_gone(v4: Option<&str>, v6: &[String]) {
 }
 
 /// An mDNS response (authoritative, no questions) holding an A or AAAA
-/// record with TTL 0 and the cache-flush bit for each name and address.
+/// record with TTL 0 for each name and address. It leaves from an
+/// ephemeral port, not 5353 (the component holds 5353 without reuse):
+/// RFC 6762 6 lets receivers drop that, but the FRITZ!Box and the
+/// reflecting Pi's Avahi both took such a goodbye from the Mac and from
+/// the .41 (2026-12-09).
 fn goodbye(names: &[String], addrs: &[std::net::IpAddr]) -> Vec<u8> {
     let mut rrs = Vec::new();
     let mut n: u16 = 0;
@@ -239,7 +244,9 @@ fn goodbye(names: &[String], addrs: &[std::net::IpAddr]) -> Vec<u8> {
             };
             rrs.extend_from_slice(&label);
             rrs.extend_from_slice(&ty.to_be_bytes());
-            rrs.extend_from_slice(&0x8001u16.to_be_bytes());
+            // Class IN without the cache-flush bit: only these records
+            // go, not the station's under the same name.
+            rrs.extend_from_slice(&1u16.to_be_bytes());
             rrs.extend_from_slice(&0u32.to_be_bytes());
             rrs.extend_from_slice(&(data.len() as u16).to_be_bytes());
             rrs.extend_from_slice(&data);

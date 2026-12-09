@@ -109,6 +109,15 @@ fn is_ula(a: &Ipv6Addr) -> bool {
     (a.segments()[0] & 0xfe00) == 0xfc00
 }
 
+/// Both links' IPv6 addresses beyond the link, for the web UI's own-/64
+/// check: a peer on the station's network stays local while IPv6 goes
+/// over the cable.
+pub fn all_ipv6() -> Vec<Ipv6Addr> {
+    let mut v = super::ip6route::addresses("WIFI_STA_DEF");
+    v.extend(super::ip6route::addresses("ETH_DEF"));
+    v
+}
+
 /// Our IPv6 addresses that reach beyond the link (global unicast and
 /// unique local): the Ethernet cable's while IPv6 goes over it
 /// (`net::ip6route`), else the station's.

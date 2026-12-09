@@ -114,7 +114,7 @@ In `main.rs`, after the USB netif and before Wi-Fi (`set_step("ETHERNET")`):
      00:00:00:00:00:00 unless the driver is told one, and the W5500's MAC
      filter would then drop every unicast frame (the audit's first find);
    - the netif: `ETH_DEF`, DHCP client with the miner's hostname plus
-     `-eth` (since v0.1.55: a FRITZ!Box answers `<DHCP name>.local` itself,
+     `-eth`, at most 30 bytes (since v0.1.55: a FRITZ!Box answers `<DHCP name>.local` itself,
      and with the cable's address under the miner's own name the mDNS
      component renamed the miner, `docs/17`), route priority 110 (the
      Wi-Fi station's is 100, the USB netif's 30); with the IPv6 switch on

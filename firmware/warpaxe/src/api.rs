@@ -1077,7 +1077,7 @@ unsafe extern "C" fn local_only(
     let mut a = [0u8; 16];
     a.copy_from_slice(&buf[8..24]);
     let peer = std::net::Ipv6Addr::from(a);
-    if warpaxe_stratum::dial::ipv6_peer_is_local(peer, &crate::net::dial::global_ipv6()) {
+    if warpaxe_stratum::dial::ipv6_peer_is_local(peer, &crate::net::dial::all_ipv6()) {
         return sys::ESP_OK;
     }
     let n = IPV6_REFUSED.fetch_add(1, Ordering::Relaxed);

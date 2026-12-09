@@ -112,7 +112,8 @@ within two seconds and the session is rebuilt. `PATCH /api/system`
 ## API
 
 `/api/system/info`: `ipv6` (the setting), `ipv6Addresses` (global and
-unique-local addresses of the station), `poolAddress` and
+unique-local addresses of the station, of the Ethernet cable while IPv6
+goes over it), `poolAddress` and
 `poolAddressFamily` (`"IPv4"`/`"IPv6"`, null while no session is up),
 `ipv6Refused` (web connections refused since boot). The pool cards show
 the family next to V1/V2 and TLS. The update check, market data and
@@ -158,8 +159,8 @@ is logged (`http: <name> over IPv6 failed (...): over IPv4`).
   for its clients, with their IPv6 addresses, so the miner was renamed
   (`name-2`): four of six fleet devices after the update of 2026-12-07,
   most likely at a Wi-Fi reconnect. Since then (`net::mdns`): the start
-  waits up to 10 s for the link-local address of each link with an IPv4
-  address, a renamed miner asks for its own name again after 2 min
+  waits up to 10 s in all for the link-local addresses of the links with
+  an IPv4 address, a renamed miner asks for its own name again after 2 min
   (doubling up to an hour), and the Ethernet cable gets a link-local
   address too (`net::eth`, once per link-up, with the switch on) and asks
   DHCP as `<name>-eth`, so the router's own answer for the miner's name
@@ -180,7 +181,8 @@ starts SLAAC there too, and while the cable holds an IPv4 and an IPv6
 address beyond the link, IPv6 goes over the cable (`net::ip6route`):
 
 - the rules above decide on the cable's addresses (`dial::global_ipv6`,
-  also `ipv6Addresses` in the API and the web UI's own-/64 check);
+  also `ipv6Addresses` in the API); the web UI's own-/64 check takes both
+  links' addresses;
 - lwIP's route hook (`CONFIG_LWIP_HOOK_IP6_ROUTE_CUSTOM`) sends a
   connection with no source address yet, or one from a cable address, out
   of the cable. Without it lwIP takes the first netif on the prefix or the
@@ -189,7 +191,14 @@ address beyond the link, IPv6 goes over the cable (`net::ip6route`):
   as over IPv4 (`net::eth`, 30 s after the cable's IPv4 address, or at
   once when the cable's IPv6 addresses come later); one on a cable IPv6
   address is ended when those addresses go, and the next session goes
-  over Wi-Fi.
+  over Wi-Fi. A session over IPv6 stays on the station while the cable
+  has no IPv6 address of its own;
+- limits: a board on the cable alone does not wait for the cable's
+  prefix (the wait above follows the station's SLAAC), so its first pool
+  session after boot goes over IPv4 and stays there until it reconnects;
+  a cable with a link but no DHCPv4 still takes SLAAC addresses, and
+  lwIP's own routes may use them until the driver restart after 60 s
+  without an IPv4 address (only matters on an IPv6-only cable network).
 
 ## Privacy
 
