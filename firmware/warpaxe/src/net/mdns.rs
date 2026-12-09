@@ -168,12 +168,22 @@ pub fn cable_gone(v4: Option<&str>, v6: &[String]) {
     let Some(wanted) = WANTED.lock().unwrap().clone() else {
         return;
     };
-    let mut names = vec![wanted];
-    if let Some(now) = hostname() {
-        if !names.contains(&now) {
-            names.push(now);
-        }
+    // The name the cable announced may already be gone: the component
+    // renames the station the moment the cable's link drops (it loses to
+    // the router's copy of the cable's records), so the name now is not
+    // the one the router holds them under (.41: the records sat under
+    // `-2`, the goodbye named `-3`). The wanted name, its first renames
+    // and the name now; a goodbye for a name nobody holds costs nothing.
+    let mut names = vec![wanted.clone()];
+    for n in 2..=4 {
+        names.push(format!("{wanted}-{n}"));
     }
+    if let Some(now) = hostname() {
+        names.push(now);
+    }
+    names.retain(|n| n.len() <= 63);
+    names.sort();
+    names.dedup();
     let addrs: Vec<std::net::IpAddr> = v4
         .into_iter()
         .chain(v6.iter().map(String::as_str))
@@ -182,7 +192,11 @@ pub fn cable_gone(v4: Option<&str>, v6: &[String]) {
     if addrs.is_empty() {
         return;
     }
-    let pkt = goodbye(&names, &addrs);
+    // One packet per name, each well under the MTU.
+    let pkts: Vec<Vec<u8>> = names
+        .iter()
+        .map(|n| goodbye(std::slice::from_ref(n), &addrs))
+        .collect();
     // Bound to the station's address: ESP-IDF's lwIP routes a packet by
     // its source (`ip4_route_src_hook`), and a multicast one unbound goes
     // to lwIP's default netif, which right after the cable went may not
@@ -200,14 +214,15 @@ pub fn cable_gone(v4: Option<&str>, v6: &[String]) {
         Ok(s) => {
             let _ = s.set_multicast_ttl_v4(255);
             let to = SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353);
-            // Twice, a quarter second apart (multicast is lossy).
-            for i in 0..2 {
-                if let Err(e) = s.send_to(&pkt, to) {
-                    log::warn!("mdns: goodbye not sent: {e}");
-                    break;
-                }
-                if i == 0 {
-                    std::thread::sleep(Duration::from_millis(250));
+            // Three times, at 0, 0.25 and 1 s (multicast over Wi-Fi is
+            // lossy).
+            'send: for wait in [0, 250, 750] {
+                std::thread::sleep(Duration::from_millis(wait));
+                for pkt in &pkts {
+                    if let Err(e) = s.send_to(pkt, to) {
+                        log::warn!("mdns: goodbye not sent: {e}");
+                        break 'send;
+                    }
                 }
             }
             log::info!(

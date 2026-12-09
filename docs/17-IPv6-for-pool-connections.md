@@ -170,7 +170,10 @@ is logged (`http: <name> over IPv6 failed (...): over IPv4`).
   cable was pulled it answered the name with the cable's addresses for
   over an hour (.41, 2026-12-09). So when the cable loses its address the
   miner sends a goodbye for them (RFC 6762 10.1, TTL 0) over the link
-  that is left and asks for its name again three seconds later; a goodbye
+  that is left, under its name and the first renames (`-2` to `-4`: the
+  station is renamed the moment the cable drops, so the name now is not
+  the one the router holds the records under), three times within a
+  second, and asks for its name again three seconds later; a goodbye
   sent by hand cleared the router's and the Pi's caches at once.
 
 ## Over the Ethernet cable
