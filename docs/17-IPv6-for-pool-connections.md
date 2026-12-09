@@ -151,7 +151,21 @@ is logged (`http: <name> over IPv6 failed (...): over IPv4`).
   the miner's own /64 (rule 7); global peers elsewhere stay refused.
 - mDNS: the ESP-IDF mDNS component answers on IPv6 as well once the
   station has its link-local address (`CONFIG_MDNS_PREDEF_NETIF_STA` with
-  `CONFIG_LWIP_IPV6`); not changed, not checked.
+  `CONFIG_LWIP_IPV6`). It judges an IPv6 answer for its hostname against
+  the link-local address of the interface the answer came in on, and loses
+  every such answer on an interface that has none yet (still in its
+  duplicate check) or none at all. A FRITZ!Box answers `<DHCP name>.local`
+  for its clients, with their IPv6 addresses, so the miner was renamed
+  (`name-2`): four of six fleet devices after the update of 2026-12-07,
+  most likely at a Wi-Fi reconnect. Since then (`net::mdns`): the start
+  waits up to 10 s for the link-local address of each link with an IPv4
+  address, a renamed miner asks for its own name again after 2 min
+  (doubling up to an hour), and the Ethernet cable gets a link-local
+  address too (`net::eth`, once per link-up, with the switch on). That
+  starts SLAAC on the cable as well: the cable then holds a global address
+  of its own. The rules above still decide on the station's addresses
+  (`dial::global_ipv6`); which interface lwIP sends an IPv6 connection
+  out of when both have one is lwIP's choice.
 
 ## Privacy
 

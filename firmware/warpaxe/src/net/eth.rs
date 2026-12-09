@@ -296,6 +296,8 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
     // Since when the link has been down: a cable out for a while starts
     // its wait for an address afresh.
     let mut down_since: Option<Instant> = None;
+    // The cable's IPv6 link-local address was created for this link-up.
+    let mut ip6_started = false;
     loop {
         let link = eth.is_connected().unwrap_or(false);
         let now_ip = if link {
@@ -316,6 +318,20 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
                 link_since = None;
             }
             was_link = link;
+            ip6_started = false;
+        }
+        // IPv6 (`docs/17`): a link-local address on the cable as on the
+        // station, which starts SLAAC here too. Without one the mDNS
+        // component loses every IPv6 answer for its name on this netif
+        // (a router answering for the station's addresses renames the
+        // miner, `net::mdns`). Once per link-up, retried while the netif
+        // is not up yet.
+        if link && !ip6_started && crate::config::get().ipv6 {
+            // SAFETY: the netif lives as long as `eth`.
+            if unsafe { sys::esp_netif_create_ip6_linklocal(eth.netif().handle()) } == 0 {
+                ip6_started = true;
+                log::info!("eth: IPv6 link-local up");
+            }
         }
         if now_ip != ip {
             match &now_ip {

@@ -16,6 +16,8 @@
 //! start waits up to [`LINK_LOCAL_WAIT`] for the link-local address, and
 //! a renamed miner asks for its own name again ([`RETRY_FIRST`], doubling
 //! up to [`RETRY_MAX`]), since a Wi-Fi reconnect runs the same check.
+//! A netif without a link-local address loses every such answer, so the
+//! Ethernet cable gets one too (`net::eth`).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -83,10 +85,11 @@ pub fn start(hostname: String) {
     .expect("mdns thread");
 }
 
-/// The station's IPv6 link-local address once it is preferred (past its
-/// duplicate check); `None` while it is not.
-fn sta_link_local() -> Option<std::net::Ipv6Addr> {
-    let key = std::ffi::CString::new("WIFI_STA_DEF").unwrap();
+/// The IPv6 link-local address of the netif with `key` (`WIFI_STA_DEF`,
+/// `ETH_DEF`) once it is preferred (past its duplicate check); `None`
+/// while it is not, or without that netif.
+fn link_local(key: &str) -> Option<std::net::Ipv6Addr> {
+    let key = std::ffi::CString::new(key).unwrap();
     // SAFETY: a NUL-terminated key; a null handle is checked.
     let netif = unsafe { sys::esp_netif_get_handle_from_ifkey(key.as_ptr()) };
     if netif.is_null() {
@@ -104,31 +107,41 @@ fn sta_link_local() -> Option<std::net::Ipv6Addr> {
     Some(std::net::Ipv6Addr::from(b))
 }
 
-/// Over Wi-Fi with IPv6 on: wait up to [`LINK_LOCAL_WAIT`] for the
-/// station's link-local address, so the component's first name check
-/// can compare against it. Over Ethernet, or with IPv6 off, at once.
+/// With IPv6 on: wait up to [`LINK_LOCAL_WAIT`] for the link-local
+/// address of each link that has an IPv4 address (the station, the
+/// Ethernet cable: `net::eth` creates one there too), so the component's
+/// first name check on it can compare against it.
 fn wait_for_link_local() {
-    let n = super::state();
-    if !crate::config::get().ipv6 || !n.wifi_connected || n.eth_ip.is_some() {
+    if !crate::config::get().ipv6 {
         return;
     }
+    let n = super::state();
+    let mut keys = Vec::new();
+    if n.wifi_connected {
+        keys.push("WIFI_STA_DEF");
+    }
+    if n.eth_ip.is_some() {
+        keys.push("ETH_DEF");
+    }
     let t0 = Instant::now();
-    loop {
-        if sta_link_local().is_some() {
-            log::info!(
-                "mdns: link-local ready {} ms after the IPv4 address",
-                t0.elapsed().as_millis()
-            );
-            return;
+    for key in keys {
+        loop {
+            if link_local(key).is_some() {
+                log::info!(
+                    "mdns: {key} link-local ready {} ms after the IPv4 address",
+                    t0.elapsed().as_millis()
+                );
+                break;
+            }
+            if t0.elapsed() >= LINK_LOCAL_WAIT {
+                log::warn!(
+                    "mdns: {key} has no link-local after {} s, starting anyway",
+                    LINK_LOCAL_WAIT.as_secs()
+                );
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        if t0.elapsed() >= LINK_LOCAL_WAIT {
-            log::warn!(
-                "mdns: no link-local after {} s, starting anyway",
-                LINK_LOCAL_WAIT.as_secs()
-            );
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
