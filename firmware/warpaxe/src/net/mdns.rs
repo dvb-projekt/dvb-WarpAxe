@@ -6,8 +6,19 @@
 //! Started once the station or the Ethernet link has an address. A name already taken on the
 //! network is renamed by the mDNS component itself (`name-2`);
 //! [`hostname`] reports the name actually announced.
+//!
+//! The component judges an IPv6 answer for its name against the
+//! interface's link-local address, and while that address is still being
+//! checked for duplicates (a second or two after the association) it
+//! loses every such answer. A router that answers `<DHCP name>.local`
+//! for its clients (FRITZ!OS does, with the client's IPv6 addresses)
+//! then renames the miner at boot: four of six on 2026-12-07. So the
+//! start waits up to [`LINK_LOCAL_WAIT`] for the link-local address, and
+//! a renamed miner asks for its own name again ([`RETRY_FIRST`], doubling
+//! up to [`RETRY_MAX`]), since a Wi-Fi reconnect runs the same check.
 
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::mdns::EspMdns;
 use esp_idf_svc::sys;
@@ -15,6 +26,15 @@ use esp_idf_svc::sys;
 use crate::board;
 
 static MDNS: Mutex<Option<EspMdns>> = Mutex::new(None);
+
+/// How long the start waits for the station's link-local address.
+const LINK_LOCAL_WAIT: Duration = Duration::from_secs(10);
+/// A renamed miner asks for its own name again this long after the
+/// rename was seen, then after twice that, up to [`RETRY_MAX`].
+const RETRY_FIRST: Duration = Duration::from_secs(120);
+const RETRY_MAX: Duration = Duration::from_secs(3600);
+/// How often the thread looks at the announced name.
+const CHECK_EVERY: Duration = Duration::from_secs(30);
 
 /// A DNS label from the configured hostname: lower case, letters, digits
 /// and `-`, at most 63 bytes, never empty.
@@ -52,11 +72,101 @@ pub fn start(hostname: String) {
         while super::state().lan_ip().is_none() {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
-        if let Err(e) = announce(&label(&hostname)) {
+        let wanted = label(&hostname);
+        wait_for_link_local();
+        if let Err(e) = announce(&wanted) {
             log::warn!("mdns: not announced: {e}");
+            return;
         }
+        keep_name(&wanted);
     })
     .expect("mdns thread");
+}
+
+/// The station's IPv6 link-local address once it is preferred (past its
+/// duplicate check); `None` while it is not.
+fn sta_link_local() -> Option<std::net::Ipv6Addr> {
+    let key = std::ffi::CString::new("WIFI_STA_DEF").unwrap();
+    // SAFETY: a NUL-terminated key; a null handle is checked.
+    let netif = unsafe { sys::esp_netif_get_handle_from_ifkey(key.as_ptr()) };
+    if netif.is_null() {
+        return None;
+    }
+    let mut a: sys::esp_ip6_addr_t = unsafe { core::mem::zeroed() };
+    // SAFETY: a valid netif and an out-parameter of the right type.
+    if unsafe { sys::esp_netif_get_ip6_linklocal(netif, &mut a) } != sys::ESP_OK {
+        return None;
+    }
+    let mut b = [0u8; 16];
+    for (i, w) in a.addr.iter().enumerate() {
+        b[i * 4..i * 4 + 4].copy_from_slice(&w.to_ne_bytes());
+    }
+    Some(std::net::Ipv6Addr::from(b))
+}
+
+/// Over Wi-Fi with IPv6 on: wait up to [`LINK_LOCAL_WAIT`] for the
+/// station's link-local address, so the component's first name check
+/// can compare against it. Over Ethernet, or with IPv6 off, at once.
+fn wait_for_link_local() {
+    let n = super::state();
+    if !crate::config::get().ipv6 || !n.wifi_connected || n.eth_ip.is_some() {
+        return;
+    }
+    let t0 = Instant::now();
+    loop {
+        if sta_link_local().is_some() {
+            log::info!(
+                "mdns: link-local ready {} ms after the IPv4 address",
+                t0.elapsed().as_millis()
+            );
+            return;
+        }
+        if t0.elapsed() >= LINK_LOCAL_WAIT {
+            log::warn!(
+                "mdns: no link-local after {} s, starting anyway",
+                LINK_LOCAL_WAIT.as_secs()
+            );
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Watches the announced name; after a rename by the component asks for
+/// `wanted` again, first after [`RETRY_FIRST`], then twice as long each
+/// time it is renamed again, up to [`RETRY_MAX`]. A name kept for a
+/// whole [`RETRY_MAX`] starts the backoff over.
+fn keep_name(wanted: &str) {
+    let mut backoff = RETRY_FIRST;
+    let mut renamed_at: Option<Instant> = None;
+    let mut good_since = Instant::now();
+    loop {
+        std::thread::sleep(CHECK_EVERY);
+        let Some(now) = hostname() else { continue };
+        if now == wanted {
+            renamed_at = None;
+            if good_since.elapsed() >= RETRY_MAX {
+                backoff = RETRY_FIRST;
+            }
+            continue;
+        }
+        let since = *renamed_at.get_or_insert_with(|| {
+            log::warn!("mdns: announced as {now}.local, not {wanted}.local (name taken?)");
+            Instant::now()
+        });
+        if since.elapsed() < backoff {
+            continue;
+        }
+        log::info!("mdns: asking for {wanted}.local again");
+        if let Some(m) = MDNS.lock().unwrap().as_mut() {
+            if let Err(e) = m.set_hostname(wanted) {
+                log::warn!("mdns: {wanted}: {e}");
+            }
+        }
+        renamed_at = None;
+        good_since = Instant::now();
+        backoff = (backoff * 2).min(RETRY_MAX);
+    }
 }
 
 fn announce(host: &str) -> Result<(), sys::EspError> {
