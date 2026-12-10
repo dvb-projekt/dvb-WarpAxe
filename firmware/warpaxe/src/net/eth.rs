@@ -296,6 +296,13 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
     // Since when the link has been down: a cable out for a while starts
     // its wait for an address afresh.
     let mut down_since: Option<Instant> = None;
+    // The cable's IPv6 link-local address was created for this link-up.
+    let mut ip6_started = false;
+    // The cable's IPv6 addresses beyond the link while it has an IPv4
+    // address too (then IPv6 goes over the cable, `net::ip6route`).
+    let mut ip6: Vec<String> = Vec::new();
+    // The cable's IPv6 addresses just lost, for the mDNS goodbye.
+    let mut gone6: Vec<String> = Vec::new();
     loop {
         let link = eth.is_connected().unwrap_or(false);
         let now_ip = if link {
@@ -316,6 +323,54 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
                 link_since = None;
             }
             was_link = link;
+            ip6_started = false;
+        }
+        // IPv6 (`docs/17`): a link-local address on the cable as on the
+        // station, which starts SLAAC here too. Without one the mDNS
+        // component loses every IPv6 answer for its name on this netif
+        // (a router answering for the station's addresses renames the
+        // miner, `net::mdns`). Once per link-up, retried while the netif
+        // is not up yet.
+        let now_ip6: Vec<String> = if link && now_ip.is_some() && crate::config::with(|c| c.ipv6) {
+            super::ip6route::addresses("ETH_DEF")
+                .iter()
+                .map(|a| a.to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if now_ip6 != ip6 {
+            super::ip6route::set_cable((!now_ip6.is_empty()).then(|| eth.netif().handle()));
+            if now_ip6.is_empty() {
+                // Kept for the goodbye only when the IPv4 address goes in
+                // the same pass (`cable_gone` below).
+                gone6 = if now_ip.is_none() {
+                    ip6.clone()
+                } else {
+                    Vec::new()
+                };
+                // A pool session that left from a cable address is dead
+                // with it, as over IPv4 below.
+                let st = crate::stratum::state();
+                if st.connected && st.local_ip.as_ref().is_some_and(|l| ip6.contains(l)) {
+                    crate::stratum::move_session(
+                        "the pool session was on the Ethernet cable's IPv6 address, which is gone",
+                    );
+                }
+            }
+            // Addresses that came after the cable's IPv4 one: the move
+            // below gets another look at a session over IPv6.
+            if ip6.is_empty() {
+                moved = false;
+            }
+            ip6 = now_ip6;
+        }
+        if link && !ip6_started && crate::config::with(|c| c.ipv6) {
+            // SAFETY: the netif lives as long as `eth`.
+            if unsafe { sys::esp_netif_create_ip6_linklocal(eth.netif().handle()) } == 0 {
+                ip6_started = true;
+                log::info!("eth: IPv6 link-local up");
+            }
         }
         if now_ip != ip {
             match &now_ip {
@@ -327,6 +382,9 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
                 }
                 None => {
                     log::warn!("eth: address gone, the default route is Wi-Fi (if up)");
+                    // The router may still answer the miner's name with
+                    // the cable's addresses (`net::mdns`).
+                    super::mdns::cable_gone(ip.as_deref(), &std::mem::take(&mut gone6));
                     ip_since = None;
                     super::set_ip4(true, None);
                     link_since = link.then(Instant::now);
@@ -356,6 +414,8 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
                     "eth: link up for {} s without an address: restarting the driver so the default route is Wi-Fi meanwhile",
                     NO_ADDRESS.as_secs()
                 );
+                // IPv6 back to lwIP's routes before the netif goes.
+                super::ip6route::set_cable(None);
                 if let Err(e) = eth.stop() {
                     log::warn!("eth: stop failed: {e}");
                 }
@@ -382,6 +442,7 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
             .as_mut()
             .is_some_and(|g| g.tick(eth.netif(), link && ip.is_some()) == Step::FallBack)
         {
+            super::ip6route::set_cable(None);
             if let Err(e) = eth.stop() {
                 log::warn!("eth: stop failed: {e}");
             }
@@ -438,11 +499,14 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
         if let (Some(a), Some(t)) = (&ip, ip_since) {
             if !moved && t.elapsed() >= SETTLE {
                 let st = crate::stratum::state();
-                // `local_ip` is IPv4 only (`Link::local_ip`). A session over
-                // IPv6 runs on Wi-Fi in any case: only the station gets an
-                // IPv6 address (net/wifi.rs), the cable none, so a cable
-                // that comes or goes never concerns it.
-                if st.connected && st.local_ip.as_deref().is_some_and(|l| l != a.as_str()) {
+                // A session over IPv6 moves too once IPv6 goes over the
+                // cable (`net::ip6route`): it left from a station address.
+                // A session over IPv6 stays where it is while the cable
+                // has no IPv6 address of its own: its next one would go
+                // over the station again.
+                let on_cable = |l: &str| l == a.as_str() || ip6.iter().any(|x| x == l);
+                let movable = |l: &str| !on_cable(l) && (!l.contains(':') || !ip6.is_empty());
+                if st.connected && st.local_ip.as_deref().is_some_and(movable) {
                     crate::stratum::move_session(&format!(
                         "the pool session runs over {} and the Ethernet cable has held {a} for {} s: moving it",
                         st.local_ip.as_deref().unwrap_or("?"),
@@ -454,6 +518,19 @@ fn run(spi: SPI2, sysloop: EspSystemEventLoop, pins: EthPins, hostname: String) 
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// The name the cable asks DHCP with: the mDNS label plus `-eth`, at
+/// most 30 bytes (`DHCPClientSettings::hostname` holds 30; a longer one
+/// is dropped and the netif asks as `espressif`). A router that answers `<DHCP name>.local` itself
+/// (FRITZ!OS) would otherwise answer the miner's mDNS name with the
+/// cable's address too, also long after the cable is gone, and the mDNS
+/// component, which loses to an address above its own, renames the miner
+/// (`net::mdns`; .41, 2026-12-09).
+pub fn dhcp_name(label: &str) -> String {
+    let mut base = label.to_string();
+    base.truncate(30 - "-eth".len());
+    format!("{}-eth", base.trim_end_matches('-'))
 }
 
 /// Negotiated speed (Mbit/s) and duplex, from the driver.

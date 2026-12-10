@@ -562,7 +562,7 @@ fn main() {
             peripherals.spi2,
             sysloop.clone(),
             pins,
-            net::mdns::label(&cfg.hostname),
+            net::eth::dhcp_name(&net::mdns::label(&cfg.hostname)),
         ),
         None => info!("eth: not tried on this board"),
     }

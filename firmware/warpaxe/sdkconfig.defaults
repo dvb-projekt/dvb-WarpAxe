@@ -41,6 +41,9 @@ CONFIG_LWIP_MAX_SOCKETS=16
 # only while the ipv6 setting is on; then a pool's AAAA records are
 # tried first, IPv4 a quarter second later (net/dial.rs).
 CONFIG_LWIP_IPV6_AUTOCONFIG=y
+# With the Ethernet cable up, IPv6 goes over the cable: lwIP's route hook,
+# implemented in net/ip6route.rs.
+CONFIG_LWIP_HOOK_IP6_ROUTE_CUSTOM=y
 # A panic writes a core dump to flash and reboots; the next boot shows it.
 # The dump is an ELF of every task's used stack and registers, 60-64 KB on
 # this firmware, and the writer stores nothing when it would not fit the

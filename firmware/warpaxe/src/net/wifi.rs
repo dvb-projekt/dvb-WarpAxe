@@ -256,7 +256,7 @@ fn run(
             }
             if ip6_started && !ip6_logged {
                 if let Some(t) = super::ip6_started_ago() {
-                    if !super::dial::global_ipv6().is_empty() {
+                    if !super::ip6route::addresses("WIFI_STA_DEF").is_empty() {
                         log::info!(
                             "wifi: IPv6 address from the router after {} ms",
                             t.as_millis()
