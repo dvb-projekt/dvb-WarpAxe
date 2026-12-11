@@ -2412,6 +2412,10 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
     // ASIC-side TMP1075 (it shows 0 °C). Seen 2026-10-01 on a NerdOctaxe
     // v2.2 under both Nerd profiles: "overheated" after exactly 60 s.
     let mut no_sensor_warned = false;
+    // A chip reading over the stop line while the chips are off (the
+    // reset's switch-off, chips off by request) was logged once per off
+    // period.
+    let mut dark_hot_logged = false;
     let t0 = Instant::now();
     // The least stack this thread has had left, logged at each new low by
     // 256 bytes (spawn_run).
@@ -2697,7 +2701,23 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
                 }
                 rpm = t.rpm();
             }
-            let hot_chip = temp.is_some_and(|c| c > chip_limit);
+            // The chip's temperature stops the chips only while they run.
+            // With the chips off (the switch-off before a reset, chips
+            // off by request) or the rail down, a diode can read nonsense:
+            // a Gamma's EMC2101 read 98 °C once in the two seconds between
+            // the switch-off and an update's restart (2026-12-10), which
+            // logged an overheat that never was. The regulator's own
+            // temperature still counts.
+            let chips_powered = rail_on && !shutdown();
+            let hot_chip = chips_powered && temp.is_some_and(|c| c > chip_limit);
+            if chips_powered {
+                dark_hot_logged = false;
+            } else if temp.is_some_and(|c| c > chip_limit) && !dark_hot_logged {
+                dark_hot_logged = true;
+                log::warn!(
+                    "board: chip reads {temp:?} °C (limit {chip_limit}) with the chips off: no overheat stop"
+                );
+            }
             let hot_vr = vr_temp.is_some_and(|c| c as f32 > profile.vr_stop_c);
             let blind = sensor.blind(TEMP_LOST_S);
             let temp_lost_s = sensor.lost_s();
