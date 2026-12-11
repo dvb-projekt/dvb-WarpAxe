@@ -2702,21 +2702,45 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
                 rpm = t.rpm();
             }
             // The chip's temperature stops the chips only while they run.
-            // With the chips off (the switch-off before a reset, chips
-            // off by request) or the rail down, a diode can read nonsense:
+            // Any time the rail is reported off or a shutdown is under way
+            // (the switch-off before a reset, chips off by request, a
+            // no-pool stop, a refused board), a diode can read nonsense:
             // a Gamma's EMC2101 read 98 °C once in the two seconds between
             // the switch-off and an update's restart (2026-12-10), which
             // logged an overheat that never was. The regulator's own
             // temperature still counts.
             let chips_powered = rail_on && !shutdown();
             let hot_chip = chips_powered && temp.is_some_and(|c| c > chip_limit);
-            if chips_powered {
-                dark_hot_logged = false;
-            } else if temp.is_some_and(|c| c > chip_limit) && !dark_hot_logged {
-                dark_hot_logged = true;
-                log::warn!(
-                    "board: chip reads {temp:?} °C (limit {chip_limit}) with the chips off: no overheat stop"
-                );
+            let dark_hot = !chips_powered && temp.is_some_and(|c| c > chip_limit);
+            if !dark_hot {
+                if chips_powered {
+                    dark_hot_logged = false;
+                }
+            } else {
+                if !dark_hot_logged {
+                    dark_hot_logged = true;
+                    log::warn!(
+                        "board: chip reads {} °C (limit {chip_limit}) with the chips off: no overheat stop",
+                        temp.unwrap_or_default()
+                    );
+                }
+                // The rail reported off with no shutdown under way (a
+                // no-pool stop, a stop while the chips came up): should
+                // the switch-off itself have failed unnoticed, a hot
+                // reading switches off again with the fans at full, as
+                // the overheat stop did before, but without a stop or an
+                // event. A reset or a requested off switches off on its
+                // own path.
+                if !rail_on && !shutdown() {
+                    if let Some(vr) = vr.as_mut() {
+                        vr.off();
+                    }
+                    asic_power(false);
+                    hold_reset_without_regulator(profile, vr.is_none());
+                    if let Some(t) = thermal.as_mut() {
+                        t.set_fans(100, 100);
+                    }
+                }
             }
             let hot_vr = vr_temp.is_some_and(|c| c as f32 > profile.vr_stop_c);
             let blind = sensor.blind(TEMP_LOST_S);
