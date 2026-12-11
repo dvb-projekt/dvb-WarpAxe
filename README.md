@@ -13,7 +13,7 @@
   <img alt="Rust" src="https://img.shields.io/badge/rust-stable%20%2B%20esp-orange">
   <img alt="Tests" src="https://img.shields.io/badge/host%20tests-902%20passed-brightgreen">
   <img alt="Chip" src="https://img.shields.io/badge/chip-ESP32--S3-lightgrey">
-  <a href="https://git.warppool.org/dvb-projekt/dvb-WarpAxe/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.1.54-7B5CFF"></a>
+  <a href="https://git.warppool.org/dvb-projekt/dvb-WarpAxe/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.1.55-7B5CFF"></a>
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@ crates that run under `cargo test` against a simulated chain and a scripted
 I²C bus, so most of the firmware is tested on a laptop before it touches a
 miner.
 
-> **Status: pre-1.0 (v0.1.54).** It mines 24/7 under WarpTune on five
+> **Status: pre-1.0 (v0.1.55).** It mines 24/7 under WarpTune on five
 > boards, one of each: Bitaxe Gamma (since 25 September), NerdQAxe++ (Rev
 > 6.1, on Stratum V2), NerdOCTAXE-γ (Rev 3.1, 6-phase regulator, since 28
 > September), NerdAxe Gaia and BitForge Nano (since 29 September); since
@@ -64,7 +64,7 @@ miner.
 
 ## Compared with the stock firmware
 
-As of 2026-12-07, against [ESP-Miner/AxeOS](https://github.com/bitaxeorg/ESP-Miner)
+As of 2026-12-11, against [ESP-Miner/AxeOS](https://github.com/bitaxeorg/ESP-Miner)
 v2.15.4, [ESP-Miner-NerdQAxePlus](https://github.com/shufps/ESP-Miner-NerdQAxePlus)
 (NerdOS) v1.1.3 and [ForgeOS](https://github.com/wantclue/forge-os) v1.8.1
 (the BitForge Nano's firmware, built on ESP-Miner), from their source. All three
@@ -78,7 +78,7 @@ move fast; corrections welcome.
 | TLS trust store after the eMudhra incident (October 2026) | curl's pinned extract of 2026-10-20 since v2.15.4 (not yet on the main branch) | curl's pinned extract of 2026-10-20 since v1.1.1; a cross-signed copy of one of its roots accepted since v1.1.2 | ESP-IDF's bundle without the eMudhra/emSign roots since v1.8; certificate dates checked (TLS waits up to 15 s for NTP, no connection without a clock) | curl's pinned extract of 2026-10-20 since v0.1.40, checked in the release build; since v0.1.41 without the last eMudhra root `emSign Root CA - G1` (117 roots left), and certificate dates checked once NTP has set the clock (TLS waits up to 15 s for it in the first five minutes; without a clock Stratum V1 over TLS connects with the dates unchecked, Stratum V2 with "require authentication" waits for the clock) |
 | Fallback pool, back to the main pool on its own | yes | yes (plus dual-pool mode) | yes (plus dual-pool mode) | yes |
 | Discord notifications | not checked | yes: block found, best difficulty, its no-share restart, coinbase check; IP and MAC address in every message | not checked | yes: block found (since v0.1.54 a block on another chain says so), best difficulty (one per ten minutes), fallback pool and back, restart after a crash; hostname and event only, the webhook never shown back; NerdOS's settings taken over ([`docs/22`](docs/22-Discord-notifications.md)) |
-| IPv6 for pool connections | an IPv6 address from the router (SLAAC); a pool name with both A and AAAA records goes over IPv4 (issue #1472); IPv6 first with IPv4 fallback is PR #2105, on hold | not checked | not checked | yes, since v0.1.46: IPv6 first, IPv4 at most a quarter second later (Happy Eyeballs), IPv6 literals with or without brackets, a switch on the Network page; over IPv6 the web UI answers only the local network ([`docs/17`](docs/17-IPv6-for-pool-connections.md)) |
+| IPv6 for pool connections | an IPv6 address from the router (SLAAC); a pool name with both A and AAAA records goes over IPv4 (issue #1472); IPv6 first with IPv4 fallback is PR #2105, on hold | not checked | not checked | yes, since v0.1.46: IPv6 first, IPv4 at most a quarter second later (Happy Eyeballs), IPv6 literals with or without brackets, a switch on the Network page; over IPv6 the web UI answers only the local network; since v0.1.55 also over the Ethernet cable while it holds an IPv4 and an IPv6 address ([`docs/17`](docs/17-IPv6-for-pool-connections.md)) |
 | Chips switched off while no pool is reachable | yes: once every configured pool has failed its retries (core voltage 0, held in reset, fans at 30 %); a pool is probed every 30 s and mining resumes when one answers | not found (with no share answer for an hour, the watchdog restarts the miner) | yes since v1.8: after three failed attempts on each pool (core voltage 0, held in reset); a pool is probed every 30 s, the chips are set up again when one answers; `poolsUnavailable` in the API and a notice on the dashboard | yes since v0.1.42: after two failed attempts on each configured pool and a minute (core voltage 0, held in reset, fans at their lowest duty); both pools are probed in turn every 30 s, the chips are set up again when one sends work; `poolsUnavailable` in the API, a notice on the dashboard and the display; not while a self-test runs |
 | Update: miner fetches the release itself | no (download, then upload) | yes (from GitHub) | yes (from GitHub) | yes (from the release page, install on a click) |
 | Update image signature-checked before flashing | no | no | no | **yes** (BIP-340, key built into the firmware) |
@@ -106,10 +106,10 @@ move fast; corrections welcome.
 | Wi-Fi setup without a network | open hotspot (`Bitaxe_XXXX`), or Bluetooth | open hotspot (`Nerdaxe_XXXX`) | open hotspot (`Nano_XXXX`) for seven minutes after every start, even with Wi-Fi set up; or Bluetooth in the same window | **WPA2 hotspot**, password shown only on the device display |
 | Implausible sensor/regulator readings | partly ignored (fan loop) | not found | partly ignored (fan loop and overheat check skip a failed chip-sensor read) | **rejected** before the control loops see them |
 | Chip hash counters (per chip, per domain, errors) | yes (`hashrateMonitor`; on the BM1373 four of eight domains, doubled; all eight on ESP-Miner's main branch) | total only | total only (counted per chip and domain, errors too, but not shown) | yes, AxeOS's fields plus a one-minute error rate; **all eight BM1373 domains** |
-| Found by name on the network (mDNS `<hostname>.local`, `_http._tcp` with the `_axeos` subtype) | yes | yes | no (DHCP hostname only) | yes (from v0.1.28) |
+| Found by name on the network (mDNS `<hostname>.local`, `_http._tcp` with the `_axeos` subtype) | yes | yes | no (DHCP hostname only) | yes (from v0.1.28; since v0.1.55 it keeps its name, or takes it back within minutes, where the router (a FRITZ!Box, for one) answers for it too) |
 | Web UI over the USB cable | not found | not found | not found | **yes** (USB network adapter, `192.168.7.1`) |
 | ASICs off and on again without a restart | yes (pause / resume) | off only; on again needs a restart | no | yes |
-| Ethernet over the W5500 HAT (NerdHat) | no | yes, from v1.1.1 (NerdQAxe family, NerdOctaxe up to rev 3.3, NerdAxe Gaia, NerdQX; Wi-Fi is stopped while the cable is in) | no | yes on the NerdQAxe++, the NerdOctaxe up to rev 3.3 and the NerdAxe Gaia, in the one image for every board: the HAT is found at boot, the cable is preferred and Wi-Fi stays connected as the fallback; the setup hotspot opens only when neither has a connection ([`docs/13`](docs/13-Ethernet-over-the-W5500-HAT.md)); run on a NerdQAxe++ with the HAT and a cable (2026-11-21: link, DHCP, pool over the cable, back to Wi-Fi when the cable is pulled) |
+| Ethernet over the W5500 HAT (NerdHat) | no | yes, from v1.1.1 (NerdQAxe family, NerdOctaxe up to rev 3.3, NerdAxe Gaia, NerdQX; Wi-Fi is stopped while the cable is in) | no | yes on the NerdQAxe++, the NerdOctaxe up to rev 3.3 and the NerdAxe Gaia, in the one image for every board: the HAT is found at boot, the cable is preferred and Wi-Fi stays connected as the fallback; the setup hotspot opens only when neither has a connection; since v0.1.55 IPv6 over the cable too, and the cable asks DHCP as `<hostname>-eth` ([`docs/13`](docs/13-Ethernet-over-the-W5500-HAT.md)); run on a NerdQAxe++ with the HAT and a cable (2026-11-21: link, DHCP, pool over the cable, back to Wi-Fi when the cable is pulled) |
 | Clock | no NTP; set from the pool's job time | NTP with fixed servers and a fixed time zone (Berlin), no status shown | NTP (`pool.ntp.org`, fixed) since v1.8, also set hourly from the pool's job time; no status shown | NTP server and time zone in the settings; the web UI shows whether and when the clock was synchronised and how far it is from the browser's |
 | Power supply's rating | no (a fixed maximum per board family) | no (a fixed maximum per board) | no (a fixed 60 W) | **set in the settings** (`psuWatts`), so a tuner can keep below it; the dashboard asks for it while it is unknown |
 | What the device display shows | fixed pages; settable are the panel type, rotation, inverted colours and screen-off time | fixed pages; settable are flip, inverted colours and screen-off | no display; two status LEDs (the share blink can be switched off) | **choosable**: which LCD pages the key steps through, their order and start page, the cockpit's large number, its three places and its footer line, which OLED slides rotate and for how long; a live view of the screen in the settings |
@@ -534,7 +534,12 @@ back at any time with `GET /api/v1/display/frame`.
   HAT; with a cable the pool, updates and the price fetch leave over
   Ethernet and Wi-Fi stays as the fallback, the setup hotspot opens only
   when neither has a connection, and a pool session moves between the two
-  once, not on every flap of the cable. Not on a NerdOctaxe from rev 3.4
+  once, not on every flap of the cable. Since v0.1.55 the cable gets an
+  IPv6 link-local address and SLAAC addresses as well (with the IPv6
+  switch on), a pool session over IPv6 goes over the cable while it has
+  them, and the cable asks DHCP as `<hostname>-eth` (at most 30 bytes),
+  so the router never answers the miner's own name with the cable's
+  address. Not on a NerdOctaxe from rev 3.4
   (its TMP451 multiplexer shares the HAT's pins; the firmware checks the
   bus first). Built after NerdOS; runs on a NerdQAxe++ with the HAT
   since 2026-11-21 ([`docs/13`](docs/13-Ethernet-over-the-W5500-HAT.md)).
@@ -738,7 +743,17 @@ back at any time with `GET /api/v1/display/frame`.
   already taken gets `-2`) and as `_http._tcp` with AxeOS's `_axeos`
   subtype and TXT items (board, family, asic, asic_count, fw_version), so
   tools that discover Bitaxes that way find it; the router's DHCP sees
-  the same name, over Wi-Fi and over the Ethernet HAT.
+  the same name over Wi-Fi, and `<hostname>-eth` over the Ethernet HAT
+  (since v0.1.55). Since v0.1.55 a router that answers for its clients
+  (a FRITZ!Box) no longer makes it `<hostname>-2` for good: with IPv6 on,
+  the start waits up to 10 s for the IPv6 link-local addresses, a renamed miner asks for its
+  own name again after 2 min (then less often, up to once an hour), and
+  when the cable goes it sends a goodbye for the cable's addresses
+  ([`docs/17`](docs/17-IPv6-for-pool-connections.md)).
+- IPv6 for pool connections (since v0.1.46, a switch on the Network
+  tab): IPv6 first, IPv4 at most a quarter second later; since v0.1.55 over the
+  Ethernet cable as well while it has IPv6 addresses
+  ([`docs/17`](docs/17-IPv6-for-pool-connections.md)).
 - An optional static IPv4 address (address, mask, gateway, DNS) on the
   Network tab, since v0.1.50 ([`docs/24`](docs/24-Static-IPv4.md)).
 - The network as it is: `ethStatus`, `ethIP`, `ethMAC`, `ethSpeed` and
@@ -1091,32 +1106,47 @@ back at any time with `GET /api/v1/display/frame`.
 
 ## Supported boards
 
-| Board | ASICs | Regulator | Status |
-|---|---|---|---|
-| Bitaxe Gamma (601/602) | 1× BM1370 | TPS546 | **runs 24/7** |
-| NerdQAxe++ (every revision but Rev 7; NerdOS treats them alike) | 4× BM1370 | TPS53647 | **runs 24/7** (on a Rev 6.1) |
-| NerdQAxe++ Rev 7 | 4× BM1370 | TPS546 (two voltage domains) | profile from NerdOS, recognised on the bus and offered for one click; not run yet |
-| NerdQAxe+ | 4× BM1368 | TPS53647 (2-phase) | profile from NerdOS (490 MHz / 1250 mV, 70 W), offered with the NerdQAxe++ and the NerdOCTAXE-γ, whose bus it shares; the chip id tells it apart on the first start; WarpAxe's first BM1368, tested against the simulator only, not run yet. Details: [`docs/21`](docs/21-BM1368-and-the-NerdQAxe-plus.md) |
-| NerdOCTAXE-γ Rev 3.1 | 8× BM1370 | TPS53667 (6-phase) | **runs** since 2026-09-28; at 700 MHz / 1210 mV the pool counts 11.59 TH/s ±2.5% (NerdOS: 11.71) since v0.1.9 paces work as NerdOS does; a v2.2 board with the 4-phase TPS53647 runs at a user's since 2026-10-01 (it overheated until its second fan was linked to the chip fan, now the default) |
-| BitForge Nano (800) | 2× BM1370 | TPS546 + INA260 | **runs** since 2026-09-29 (ForgeOS's Medium preset 525 MHz / 1150 mV: 2.19 TH/s at 43–45 W; 625 MHz / 1160 mV: 2.53 TH/s at 37–38 A, just below ForgeOS v1.7's Power preset of 636 MHz / 1160 mV (610 MHz / 1200 mV since v1.8)); taken on the first start since v0.1.35 (its PCA9544 mux and INA260 exist on no other board); since v0.1.36 its regulator limits (38 / 40 A, 13.5 V input) and chip diode scale are ForgeOS's ([`docs/08`](docs/08-Temperature-stop-limits-against-the-stock-firmware.md)) |
-| Bitaxe Gamma Duo (650) | 2× BM1370 | TPS546 | profile; runs at a user's since 2026-09-30 (v0.1.10), not on our bench; free clock values with `?oc` as on the Gamma |
-| Bitaxe Gamma Turbo (801) | 2× BM1370 | 2× TPS546 | profile; runs at a user's since 2026-10-01 (v0.1.11), not on our bench (a pair at 850 MHz / 1250 mV under AXP90 coolers; both chips' diodes read since v0.1.42, the start without a false overheat stop since v0.1.43, the diodes counted only once the chips run since v0.1.44); free clock values with `?oc` as on the Gamma |
-| Ustarminer Gamma 601a (ex StarMiner) | 1× BM1370 | TPS546 (12 V input) | profile since v0.1.53; runs at a user's since 2026-11-21 (test builds), not on our bench; offered by its board version or by the Gamma's parts with 12 V at the regulator, and a first start asks you to confirm the board; its OLED is mounted the other way round, which the profile knows; its fan chip is a CTF2301B, driven on its own full scale |
-| Bitaxe Naja Duo (1201) | 2× BM1373 | 2× TPS546 (two domains) | **runs** since 2026-11-12 (v0.1.44, on our bench; marked tested in the web UI since v0.1.51); the chips come up with ESP-Miner's BM1373 init (3 MBaud, the IO strength for the end of each voltage domain), the same init at 1 MBaud and NerdOS's behind it as fallbacks (`chipInit`), the chip's 6904 small cores (counted from the core grid since v0.1.51; both chips' counters read about 6900, as the Gaia's) and a 50 °C fan target; one silent chip restarts the chain as on the other boards since v0.1.51 (reported only before that; since v0.1.51 the chip is read from nonce bits 22..16, where the BM1373 puts it, not from bit 24); the self-test reads both regulator phases; AxeOS's display rotation taken over the right way up since v0.1.44; clock options up to 550 MHz and the core voltage capped at 1120 mV since v0.1.45 (WarpTune's Max ceiling; a higher stored voltage is set to 1120 mV at start); free values up to 600 MHz, the maker's documented overclock (600 MHz / 1120 mV; on our bench it ran 2.6 h, with the regulator at 84 °C without a rear fan) |
-| Bitaxe Gamma Hex (1300) | 6× BM1370 | 4× TPS546 (two domains) | profile only, not run yet; only the EMC2103's diode 2 is read as the chip temperature (ESP-Miner also acts on diode 1: to be settled before its first run) |
-| NerdAxe Gamma | 1× BM1370 | TPS546 | profile only, not run yet |
-| NerdAxe Gaia | 1× BM1373 | TPS546 (12 V) | **runs** since 2026-09-29; at 420 MHz / 960 mV the pool counts 102% of the expected rate, as with its stock firmware, but the core then draws 31–33 A against the regulator's 33 A limit, so ours runs at 380 MHz / 960 mV (31 A); clock and voltage capped at 420 MHz / 970 mV; since v0.1.16 its regulator runs in the range the board is strapped for (0.5–1.5 V); taken on the first start since v0.1.35 (TPS546 and EMC2101 on the Nerd pins with 12 V at the regulator; the same parts at 5 V are a NerdAxe Gamma) |
-| NerdQX (Q1370 / Q1373) | 4× BM1370 / BM1373 | TPS53647 or, on the Q1373, the 6-phase TPS53667 | profile only, not run yet |
-| NerdNOS (T-Display-S3 carrier, rev 1.3) | 1× BM1397 | TPS566247, fixed by resistors (about 1.4 V), enabled by the firmware | **runs** since 2026-10-08: at 300 MHz the pool counted ≈190 GH/s over an hour, the stock firmware ≈180 GH/s on the same pool and clock (±6–9% each); ours runs there, at about 73 °C with a case fan (the board has none of its own); after an overheat stop it comes back one clock step lower; the clock is set by hand, the temperature comes from a thermistor, the power is an estimate; taken on the first start when the thermistor on GPIO2 and the 1.4 V rail on GPIO3 both answer (the buck switched on for 150 ms for the reading, the chip held in reset); the chip runs only from the carrier's own USB-C. Details: [`docs/03`](docs/03-NerdNOS-BM1397-against-the-references.md) |
-| LilyGO T-Display-S3 (NerdMiner hardware) | none: the ESP32-S3's SHA unit and one CPU core | none (USB power) | **runs** since 2026-10-07 (v0.1.18) on our bench, with every release and candidate since; about 340 kH/s; marked tested in the web UI since v0.1.53, see below |
+| Board | Board numbers | ASICs | Regulator | Fan / temperature chip | Status |
+|---|---|---|---|---|---|
+| Bitaxe Gamma | 600–699 except 650 | 1× BM1370 | TPS546 | EMC2101 | **runs 24/7** |
+| NerdQAxe++ (every revision but Rev 7; NerdOS treats them alike) | — | 4× BM1370 | TPS53647 | TMP1075 + EMC2302 | **runs 24/7** (on a Rev 6.1) |
+| NerdQAxe++ Rev 7 | — | 4× BM1370 | TPS546 (two voltage domains) | TMP1075 + EMC2302 | profile from NerdOS, recognised on the bus and offered for one click; not run yet |
+| NerdQAxe+ | — | 4× BM1368 | TPS53647 (2-phase) | TMP1075 + EMC2302 | profile from NerdOS (490 MHz / 1250 mV, 70 W), offered with the NerdQAxe++ and the NerdOCTAXE-γ, whose bus it shares; the chip id tells it apart on the first start; WarpAxe's first BM1368, tested against the simulator only, not run yet. Details: [`docs/21`](docs/21-BM1368-and-the-NerdQAxe-plus.md) |
+| NerdOCTAXE-γ Rev 3.1 | — | 8× BM1370 | TPS53667 (6-phase) | TMP1075 + EMC2302 | **runs** since 2026-09-28; at 700 MHz / 1210 mV the pool counts 11.59 TH/s ±2.5% (NerdOS: 11.71) since v0.1.9 paces work as NerdOS does; a v2.2 board with the 4-phase TPS53647 runs at a user's since 2026-10-01 (it overheated until its second fan was linked to the chip fan, now the default) |
+| BitForge Nano | 800 | 2× BM1370 | TPS546 + INA260 | 2× EMC2101 behind a PCA9544 mux | **runs** since 2026-09-29 (ForgeOS's Medium preset 525 MHz / 1150 mV: 2.19 TH/s at 43–45 W; 625 MHz / 1160 mV: 2.53 TH/s at 37–38 A, just below ForgeOS v1.7's Power preset of 636 MHz / 1160 mV (610 MHz / 1200 mV since v1.8)); taken on the first start since v0.1.35 (its PCA9544 mux and INA260 exist on no other board); since v0.1.36 its regulator limits (38 / 40 A, 13.5 V input) and chip diode scale are ForgeOS's ([`docs/08`](docs/08-Temperature-stop-limits-against-the-stock-firmware.md)) |
+| Bitaxe Gamma Duo | 650 | 2× BM1370 | TPS546 | EMC2101 | profile; runs at a user's since 2026-09-30 (v0.1.10), not on our bench; free clock values with `?oc` as on the Gamma |
+| Bitaxe Gamma Turbo | 801 | 2× BM1370 | 2× TPS546 | EMC2103 | profile; runs at a user's since 2026-10-01 (v0.1.11), not on our bench (a pair at 850 MHz / 1250 mV under AXP90 coolers; both chips' diodes read since v0.1.42, the start without a false overheat stop since v0.1.43, the diodes counted only once the chips run since v0.1.44); free clock values with `?oc` as on the Gamma |
+| Ustarminer Gamma 601a (ex StarMiner) | 601a | 1× BM1370 | TPS546 (12 V input) | CTF2301B (in the EMC2101's place) | profile since v0.1.53; runs at a user's since 2026-11-21 (test builds), not on our bench; offered by its board version or by the Gamma's parts with 12 V at the regulator, and a first start asks you to confirm the board; its OLED is mounted the other way round, which the profile knows; its fan chip is a CTF2301B, driven on its own full scale |
+| Bitaxe Naja Duo | 1201 | 2× BM1373 | 2× TPS546 (two domains) | EMC2103 | **runs** since 2026-11-12 (v0.1.44, on our bench; marked tested in the web UI since v0.1.51); the chips come up with ESP-Miner's BM1373 init (3 MBaud, the IO strength for the end of each voltage domain), the same init at 1 MBaud and NerdOS's behind it as fallbacks (`chipInit`), the chip's 6904 small cores (counted from the core grid since v0.1.51; both chips' counters read about 6900, as the Gaia's) and a 50 °C fan target; one silent chip restarts the chain as on the other boards since v0.1.51 (reported only before that; since v0.1.51 the chip is read from nonce bits 22..16, where the BM1373 puts it, not from bit 24); the self-test reads both regulator phases; AxeOS's display rotation taken over the right way up since v0.1.44; clock options up to 550 MHz and the core voltage capped at 1120 mV since v0.1.45 (WarpTune's Max ceiling; a higher stored voltage is set to 1120 mV at start); free values up to 600 MHz, the maker's documented overclock (600 MHz / 1120 mV; on our bench it ran 2.6 h, with the regulator at 84 °C without a rear fan) |
+| Bitaxe Gamma Hex | 1300 | 6× BM1370 | 4× TPS546 (two domains) | EMC2103 | profile only, not run yet; only the EMC2103's diode 2 is read as the chip temperature (ESP-Miner also acts on diode 1: to be settled before its first run) |
+| NerdAxe Gamma | — | 1× BM1370 | TPS546 | EMC2101 | profile only, not run yet |
+| NerdAxe Gaia | — | 1× BM1373 | TPS546 (12 V) | EMC2101 | **runs** since 2026-09-29; at 420 MHz / 960 mV the pool counts 102% of the expected rate, as with its stock firmware, but the core then draws 31–33 A against the regulator's 33 A limit, so ours runs at 380 MHz / 960 mV (31 A); clock and voltage capped at 420 MHz / 970 mV; since v0.1.16 its regulator runs in the range the board is strapped for (0.5–1.5 V); taken on the first start since v0.1.35 (TPS546 and EMC2101 on the Nerd pins with 12 V at the regulator; the same parts at 5 V are a NerdAxe Gamma) |
+| NerdQX (Q1370 / Q1373) | — | 4× BM1370 / BM1373 | TPS53647 or, on the Q1373, the 6-phase TPS53667 | TMP1075 + EMC2302 | profile only, not run yet |
+| NerdNOS (T-Display-S3 carrier, rev 1.3) | — | 1× BM1397 | TPS566247, fixed by resistors (about 1.4 V), enabled by the firmware | NTC thermistor; a fan header without control | **runs** since 2026-10-08: at 300 MHz the pool counted ≈190 GH/s over an hour, the stock firmware ≈180 GH/s on the same pool and clock (±6–9% each); ours runs there, at about 73 °C with a case fan (the board has none of its own); after an overheat stop it comes back one clock step lower; the clock is set by hand, the temperature comes from a thermistor, the power is an estimate; taken on the first start when the thermistor on GPIO2 and the 1.4 V rail on GPIO3 both answer (the buck switched on for 150 ms for the reading, the chip held in reset); the chip runs only from the carrier's own USB-C. Details: [`docs/03`](docs/03-NerdNOS-BM1397-against-the-references.md) |
+| LilyGO T-Display-S3 (NerdMiner hardware) | — | none: the ESP32-S3's SHA unit and one CPU core | none (USB power) | none (the ESP32-S3's own sensor) | **runs** since 2026-10-07 (v0.1.18) on our bench, with every release and candidate since; about 340 kH/s; marked tested in the web UI since v0.1.53, see below |
+| Bitaxe Max | 102, 2.2 | 1× BM1397 | — | — | **not supported**: no profile; recognised by the device model its stock firmware keeps (`max`), or by the board number or the chip when no model is kept; its chips stay off |
+| Bitaxe Ultra | 0.11, 201–205, 207 | 1× BM1366 | — | — | **not supported**: no profile; recognised as the Max is (model `ultra`) |
+| Bitaxe Hex | 302, 303 | 6× BM1366 | — | — | **not supported**: no profile; recognised as the Max is (model `hex`) |
+| Bitaxe Supra | 400–403 | 1× BM1368 | — | — | **not supported**: WarpAxe drives the BM1368 for the NerdQAxe+, but has no profile for this board; recognised as the Max is (model `supra`) |
+| Bitaxe Supra Hex | 701, 702 (a later number, such as 703, by its BM1368) | 6× BM1368 | — | — | **not supported**: as the Supra (model `suprahex`) |
 
 Boards marked "profile only" have pins, regulator window and limits taken
 from their stock firmware, but nobody has run WarpAxe on one yet. Please
 don't flash them unless you can recover the stock firmware over USB.
 
-The Bitaxes on other chips (Max with the BM1397, Ultra and Hex with the
-BM1366, Supra and Supra Hex with the BM1368: WarpAxe drives the BM1368
-for the NerdQAxe+, but has no profile for these two boards) cannot run WarpAxe, nor can
+Board numbers are the board version that AxeOS and its forks keep in
+the settings; on a first start WarpAxe reads them to name the board.
+NerdOS keeps none, so the boards without a number are recognised by the chips
+that answer on their I²C bus (and the regulator's input voltage where
+two boards share the same parts), the NerdNOS and the bare T-Display-S3
+by their thermistor, core rail and NerdMiner settings. On a first start WarpAxe takes the Gamma, the Nano, the Gaia and the
+NerdNOS when the signs are clear (a Gamma whose regulator reads 12 V is
+offered as the Ustarminer). It offers the other supported boards for one
+click and refuses the Bitaxes marked "not supported".
+
+For the Bitaxes marked "not supported" the table names only the chips:
+WarpAxe has no profile for them, so their regulator and fan chip are not
+in its code. They cannot run WarpAxe, nor can
 TinyChipHub's Zyber boards (8S, 8G, 8G+, 12G: one regulator for four
 voltage domains in series, no profile in WarpAxe). Since
 v0.1.47 the installer page recognises them from the settings their stock
