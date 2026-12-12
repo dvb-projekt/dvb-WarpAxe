@@ -162,3 +162,6 @@ CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
 # NerdOS both ship it ("saves about 14kB internal RAM", NerdOS
 # sdkconfig.defaults; ESP-Miner #1280).
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+
+# Silent ESP-IDF asserts (docs/16): an assert reports only the PC, not file/line/expression.
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
