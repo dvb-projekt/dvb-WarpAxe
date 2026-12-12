@@ -2416,6 +2416,9 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
     // reset's switch-off, chips off by request) was logged once per off
     // period.
     let mut dark_hot_logged = false;
+    // A hot chip reading with the rail off and no shutdown under way: full
+    // fans until the next temperature pass reads otherwise.
+    let mut dark_hot_full = false;
     let t0 = Instant::now();
     // The least stack this thread has had left, logged at each new low by
     // 256 bytes (spawn_run).
@@ -2730,18 +2733,18 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
                 // reading switches off again with the fans at full, as
                 // the overheat stop did before, but without a stop or an
                 // event. A reset or a requested off switches off on its
-                // own path.
+                // own path. The fans go to full through the fan loop
+                // below (`dark_hot_full`), so its record of the duty
+                // stays true and they come down once the reading does.
                 if !rail_on && !shutdown() {
                     if let Some(vr) = vr.as_mut() {
                         vr.off();
                     }
                     asic_power(false);
                     hold_reset_without_regulator(profile, vr.is_none());
-                    if let Some(t) = thermal.as_mut() {
-                        t.set_fans(100, 100);
-                    }
                 }
             }
+            dark_hot_full = dark_hot && !rail_on && !shutdown();
             let hot_vr = vr_temp.is_some_and(|c| c as f32 > profile.vr_stop_c);
             let blind = sensor.blind(TEMP_LOST_S);
             let temp_lost_s = sensor.lost_s();
@@ -3277,7 +3280,11 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
             let unwatched = diode_never_read && POWERED.load(Ordering::Relaxed);
             // A second diode's reading over the line, held back while
             // it settles after the chips' start: full fan meanwhile.
-            let full = overheat() || FANS_FULL.load(Ordering::Relaxed) || unwatched || settle_held;
+            let full = overheat()
+                || FANS_FULL.load(Ordering::Relaxed)
+                || unwatched
+                || settle_held
+                || dark_hot_full;
             let want = if full {
                 (100, 100, 100)
             } else {
