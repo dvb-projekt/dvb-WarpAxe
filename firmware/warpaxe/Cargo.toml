@@ -18,6 +18,10 @@ harness = false
 [profile.release]
 opt-level = "s"
 debug = true
+# One unit for the whole crate graph: about 140 KB less image (docs/16),
+# the headroom v1.0.0 asks for. Per-package opt-levels below still apply.
+lto = "fat"
+codegen-units = 1
 
 # The software hash loop of the chipless T-Display-S3: speed over size, it is tiny.
 [profile.release.package.warpaxe-cpuminer]
@@ -27,6 +31,31 @@ opt-level = 3
 # unoptimised (the default for what a build script uses) half a minute.
 [profile.release.package.zopfli]
 opt-level = 3
+
+# Off the mining path, size over speed (docs/16).
+[profile.release.package.serde_json]
+opt-level = "z"
+
+[profile.release.package.esp-idf-svc]
+opt-level = "z"
+
+[profile.release.package.anyhow]
+opt-level = "z"
+
+[profile.release.package.warpaxe-avalon]
+opt-level = "z"
+
+[profile.release.package.warpaxe-diag]
+opt-level = "z"
+
+[profile.release.package.warpaxe-displaycfg]
+opt-level = "z"
+
+[profile.release.package.warpaxe-alerts]
+opt-level = "z"
+
+[profile.release.package.warpaxe-inflate]
+opt-level = "z"
 
 [profile.dev]
 debug = true
