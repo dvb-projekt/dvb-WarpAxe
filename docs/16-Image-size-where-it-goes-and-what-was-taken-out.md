@@ -494,9 +494,23 @@ spread (100–126 KB on the fleet after 17 h, as on v0.1.56).
 
 **Stacks.** `minerStackFree` falls from 5,752 to 5,152–5,240 bytes on
 every board family: inlining puts more into the miner thread's
-frames. It stayed there overnight. The other threads with fixed
-stacks (board 10 KB, fallback probe 4 KB, system events 2,816 B, the
-OTA writer on the main task) are checked before the cut: see below.
+frames. It stayed there overnight. The other fixed stacks, on .46
+(NerdNOS) on 2026-12-13:
+
+| Thread | Stack | Never used |
+|---|---|---|
+| Board | 10 KB | 4,604 bytes |
+| Wi-Fi thread, at the first connect | – | 3,460 bytes |
+| Update check | – | 4,252 bytes |
+| OTA writer (main task), an upload written by this build | 16,512 | 5,704 bytes |
+| Fallback probe, main pool's port closed | 4,096 | **576 bytes**; 372 on v0.1.56 |
+
+The probe was short before this work: the DNS lookup and the dial race
+take 3,520 bytes of its 4 KB on both builds. It runs on 8 KB in PSRAM
+since `0348e52` (4,672 bytes left in the same test; no internal RAM).
+ESP-IDF's system event task (2,816 bytes) reports no high-water mark
+and was not measured; the overnight run had no stack overflow on any
+board.
 
 **Device run.** `7b2c3c8` on Gaia (BM1370), NerdQAxe++ (4× BM1370),
 Gamma (BM1370), NerdOctaxe (8 chips), NerdNOS (BM1397) and Naja Duo
