@@ -785,8 +785,15 @@ back at any time with `GET /api/v1/display/frame`.
 - AxeOS/NerdOS-compatible endpoints: `/api/system/info`, `PATCH
   /api/system`, `/api/system/asic`, `/api/v2/settings`, NerdOS's
   `/api/v2/dashboard` (its `performance` object: hash rates and, per chip,
-  the hash rate and the error hash rate), restart, OTA upload.
-- WarpAxe's own: `/api/v1/state`, `/api/v1/history`, `/api/v1/log`, chips
+  the hash rate and the error hash rate), restart, OTA upload. A PATCH
+  also takes AxeOS's `manualFanSpeed` and `temptarget`, a float for a
+  whole-number setting (`frequency: 525.0`) and `displayTimeout: -1`
+  (never off); `ipv6` in `/api/system/info` is the address as in AxeOS,
+  the switch is `ipv6Enabled` (since v0.1.57).
+- What is promised from v1.0.0 on and what may change:
+  [`docs/28`](docs/28-API-and-settings-promised-from-1.0.md). The
+  settings as a PATCH takes them: `GET /api/v1/config` (since v0.1.57).
+- WarpAxe's own: `/api/v1/state` (internal), `/api/v1/history`, `/api/v1/log`, chips
   off/on, a tuner's heartbeat (`POST /api/v1/regulator {"ttl_s": 600}`;
   60–3600 s, 600 without a value, 0 ends it; RAM only, reported as
   `externalRegulator {active, expires_in_s}`), overheat and best-difficulty reset, the self-test (`POST`/`GET`/
