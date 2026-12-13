@@ -317,7 +317,7 @@ pub fn coin_mismatch() -> bool {
 }
 
 /// Whether the session in use is on the fallback pool, without cloning
-/// the whole state (the probe thread asks every 5 s on a 4 KB stack).
+/// the whole state (the probe thread asks every 5 s on its own stack).
 fn using_fallback() -> bool {
     STATE.lock().unwrap().as_ref().is_some_and(|s| s.using_fallback)
 }
@@ -979,9 +979,9 @@ fn run() {
     // or the settings change (`warpaxe_stratum::guard::hold_main`).
     let mut cert_hold = false;
     // PSRAM like this thread (see `start`): a TCP connect, no flash.
-    if diag::spawn_psram("probe", 4096, probe_primary).is_err() {
+    if diag::spawn_psram("probe", PROBE_STACK, probe_primary).is_err() {
         std::thread::Builder::new()
-            .stack_size(4096)
+            .stack_size(PROBE_STACK)
             .spawn(probe_primary)
             .ok();
     }
@@ -1443,7 +1443,13 @@ fn report_back_with_work(fallback: bool) {
     }
 }
 
-/// The least stack the probe thread (4 KB, `run`) has had to spare since
+/// The probe thread's stack. 4 KB left 372 bytes after a failed connect
+/// on v0.1.56 and 576 on the v0.1.57 build (.46, 2026-12-13): the DNS
+/// lookup and the dial race are deep. In PSRAM, so 8 KB costs no
+/// internal RAM.
+const PROBE_STACK: usize = 8 * 1024;
+
+/// The least stack the probe thread ([`PROBE_STACK`], `run`) has had to spare since
 /// boot, bytes, read after each probe's connect (DNS and the race are its
 /// deepest calls); 0 until the first probe. `probeStackFree` in the API.
 static PROBE_STACK_FREE: AtomicU32 = AtomicU32::new(0);
