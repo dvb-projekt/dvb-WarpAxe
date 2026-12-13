@@ -19,7 +19,8 @@ harness = false
 opt-level = "s"
 debug = true
 # One unit for the whole crate graph: about 140 KB less image (docs/16),
-# the headroom v1.0.0 asks for. Per-package opt-levels below still apply.
+# the headroom v1.0.0 asks for. Per-package opt-levels below set how each
+# crate is optimised before the link; the whole-program pass runs at "s".
 lto = "fat"
 codegen-units = 1
 
@@ -32,7 +33,9 @@ opt-level = 3
 [profile.release.package.zopfli]
 opt-level = 3
 
-# Off the mining path, size over speed (docs/16).
+# Size over speed (docs/16). serde_json and esp-idf-svc are on the pool's
+# path, but their generic code (parsing, TLS reads) is built in the calling
+# crate at "s"; only their own non-generic helpers change.
 [profile.release.package.serde_json]
 opt-level = "z"
 

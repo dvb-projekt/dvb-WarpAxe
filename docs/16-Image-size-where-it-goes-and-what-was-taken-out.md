@@ -444,8 +444,9 @@ parsed `Config` after either path, so they are unaffected.
 
 For the v1.0.0 headroom: at least 256 KB below `0x2F0000`, the
 release script's warning line, so that boards after 1.0 do not stop at
-the image size. Four changes on main `40249c5` (v0.1.56), each measured
-on top of the one before:
+the image size. Four changes on main `40249c5` (v0.1.56), measured in
+the order of the rows, each on top of the one before (the last row was
+built after the silent asserts, though its line is in `7f35f20`):
 
 | | Commit | Saved | Image | Below 0x2F0000 |
 |---|---|---|---|---|
@@ -453,35 +454,49 @@ on top of the one before:
 | `lto = "fat"` | `7f35f20` | 126,864 | 2,898,336 | 181,856 |
 | `codegen-units = 1` | `7f35f20` | 17,056 | 2,881,280 | 198,912 |
 | Silent ESP-IDF asserts | `7b2c3c8` | 55,440 | 2,825,840 | 254,352 |
-| `opt-level = "z"` for eight crates off the mining path | `7f35f20` | 10,352 | 2,815,488 | **264,704** |
+| `opt-level = "z"` for eight crates | `7f35f20` | 10,352 | 2,815,488 | **264,704** |
 
 The clean build of `7b2c3c8` is 2,815,472 bytes, 264,720 below the
-window. Without the silent asserts it would be about 209 KB.
+window. Without the silent asserts it would be about 209 KB. The
+margin over the 256 KB line is 2,560 bytes: the next feature brings the
+release script's warning back.
 
 **What changed.** `firmware/warpaxe/Cargo.toml`'s release profile
 links the whole crate graph as one unit (`lto = "fat"`,
-`codegen-units = 1`); the per-package `opt-level`s still apply, so the
-T-Display-S3's hash loop stays at `opt-level = 3`. serde_json,
-esp-idf-svc, anyhow, `warpaxe-avalon`, `-diag`, `-displaycfg`,
-`-alerts` and `-inflate` build with `opt-level = "z"`: none is on the
-path from a job to the chip or from a nonce to the pool. Rust only:
+`codegen-units = 1`). A per-package `opt-level` sets how that crate is
+optimised before the link; the whole-program pass then runs once at
+the root's `"s"`. The T-Display-S3's hash loop is built at
+`opt-level = 3` that way and hashes as fast as before (334 kH/s).
+serde_json, esp-idf-svc, anyhow, `warpaxe-avalon`, `-diag`,
+`-displaycfg`, `-alerts` and `-inflate` build with `opt-level = "z"`.
+Two of them are on the pool's path: Stratum V1 reads every line with
+`serde_json::from_str` and writes with `to_string`
+(`crates/stratum/src/message.rs`), and a TLS pool goes through
+esp-idf-svc's `EspTls`. Both are generic, so that code is built in the
+calling crate at `"s"`; only serde_json's and esp-idf-svc's own
+non-generic helpers (map inserts, `Value` drops, thin wrappers) get
+`"z"`, about once per job or share. 0 rejects in 27,000 shares. Rust only:
 ESP-IDF's C code is built by its own CMake as before.
 
 **Silent asserts.** `CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT`:
 an ESP-IDF `assert` that fails reports the PC instead of file, line
-and expression. The core dump is the same, and the PC resolves
-against the release ELF kept for every version
+and expression. In the core dump that is the panic-details note
+(`assert failed: 0x…`); registers, backtrace and tasks are the same,
+and the PC resolves against the release ELF kept for every version
 (`~/.config/warppool/warpaxe-release-elf/`). Rust panics keep their
 file and line.
 
-**RAM.** Against v0.1.56: `.iram0.text` −2,744, `.dram0.data` −2,584
-bytes, `.dram0.bss` −32. Free internal heap the same within the
+**RAM.** Against v0.1.56, all four changes together: `.iram0.text`
+−2,744, `.dram0.data` −2,584 bytes, `.dram0.bss` −32 (the silent
+asserts alone saved more internal RAM in the measurement above; LTO
+moves some of it back). Free internal heap the same within the
 spread (100–126 KB on the fleet after 17 h, as on v0.1.56).
 
 **Stacks.** `minerStackFree` falls from 5,752 to 5,152–5,240 bytes on
 every board family: inlining puts more into the miner thread's
-frames. It stayed there overnight. Other threads' high-water marks
-were not compared.
+frames. It stayed there overnight. The other threads with fixed
+stacks (board 10 KB, fallback probe 4 KB, system events 2,816 B, the
+OTA writer on the main task) are checked before the cut: see below.
 
 **Device run.** `7b2c3c8` on Gaia (BM1370), NerdQAxe++ (4× BM1370),
 Gamma (BM1370), NerdOctaxe (8 chips), NerdNOS (BM1397) and Naja Duo
@@ -490,6 +505,11 @@ branch; 17–19 h overnight: no reboot, no core dump, 0 rejects in about
 27,000 shares, no fallback, hashrate in each board's usual range
 (Gamma 1,131 of 1,071 expected, Octaxe 10,213 of 10,200, NerdQAxe++
 4,783 of 4,814; the devkit's CPU miner 334 kH/s as before).
+
+**`tools/image-breakdown.py`** groups by object file. With one
+codegen unit all Rust is one object of the firmware crate, so its
+"workspace crates", "other crates" and "std" lines read about 0; a
+breakdown after this needs grouping by symbol.
 
 **Checks on the image.** `check-stack-realign.py` (no realignment
 without `movsp`), `check-printf.py` (19 misread specs, none that
