@@ -100,6 +100,73 @@ from the status.
 **Keys only WarpAxe has** are promised with their names, types and
 units as they are in v1.0.0; the README describes each.
 
+## What WarpTune and WarpPool read
+
+WarpTune (the clock and voltage tuner in dvb-WarpPool) and WarpPool's
+telemetry use the parts below; listed here so a change to any of them
+is seen as a break of the promise. They take a key a board does not
+have as "unknown", so a key may be absent on a board that lacks the
+part, but not renamed, retyped or given another unit.
+
+- Routes: `GET /api/system/info`, `GET /api/system/asic` (a 404 is
+  fine), `PATCH /api/system`, `POST /api/system/restart`,
+  `POST /api/v1/chips/off` and `/on` (no body), `POST /api/v1/regulator`
+  (`{"ttl_s": n}`, 0 ends it). WarpTune knows a WarpAxe by the `version`
+  prefix `warpaxe`.
+- PATCH keys: `frequency` and `coreVoltage` (alone or together),
+  `chipFreqOffsets` (array of integers) with `chipFreqOffsetsBy`,
+  `pidTargetTemp` and `temptarget` (both sent, same value, °C).
+- Info keys, by group:
+  - temperature: `temp`, `temp2`, `asicTemps`, `vrTemp`;
+  - power: `voltage` (mV), `power` (W), `current`, `nominalVoltage`,
+    `maxPower`, `psuWatts`, `vinIdle`, `vinLoad`, `vinSag`,
+    `psuSagWarning`;
+  - clock and core: `coreVoltage`, `coreVoltageActual`, `frequency`,
+    `frequencyActual`, `chipFreqOffsets`, `chipFreqOffsetsSupported`,
+    `voltageDomains`, `chipFreqOffsetSpread`, `hasVr`,
+    `asicFrequencies`, `defaultFrequency`, `defaultCoreVoltage`,
+    `regulatorMinMv`, `coreVoltageRefused`;
+  - hash rate: `hashRate`, `hashRate_10m`, `hashRate_now`,
+    `expectedHashrate`, `hashrateMonitor.asics[]` (`total`,
+    `errorCount`, `hashCount`, `domains`);
+  - errors and shares: `errorPercentage`, `errorPercentage1m`,
+    `sharesAccepted`, `sharesRejected`, `sharesRejectedReasons[]`
+    (`message`, `count`), `poolDifficulty`, `duplicateHWNonces`,
+    `bestDiff`;
+  - board: `asicCount`, `smallCoreCount`, `ASICModel`, `cpuMiner`,
+    `boardVersion`, `deviceModel`, `version`, `gitHash`, `hostname`,
+    `macAddr`, `uptimeSeconds`;
+  - fans and heat: `temptarget`, `fanspeed`, `fanrpm`, `autofanspeed`,
+    `fans[].overheatTemp`, `fans[].pid.targetTemp`, `overheat_temp`,
+    `overheatTempMax`, `vrOverheatTemp`, `fanChipMissing`;
+  - faults: `overheat_mode`, `overheatTrips`, `overheatCause`,
+    `faultCause`, `coreCurrentA`, `coreCurrentWarnA`, `boardError`,
+    `power_fault`, `powerFaultCodes`, `overheatLatched`,
+    `hardware_fault`, `miningPaused`, `selfTest` (`state`, `id`,
+    `passed`, `finishedAt`), `shutdown`, `chainStopped`, `chainPhase`,
+    `vrResets`, `poolsUnavailable`;
+  - self-healing: `silentChips`, `chainSilentRestartsSameMv`,
+    `coreGroups[]` (`groups`, `active`, `silent`),
+    `chipSilentRestarts`, `lastChipSilentRestart` (`chip`, `mv`,
+    `uptime_s`), `chipsGivenUp`, `externalRegulator` (`active`,
+    `expires_in_s`), `selfHeals`, `domainLatchResets`,
+    `lastDomainLatchReset` (`chip`, `domain`, `percent`, `uptime_s`),
+    `domainsGivenUp[]` (`chip`, `domain`);
+  - payout and blocks: `payoutCheck`, `payoutArmed`, `payoutMissing`,
+    `payoutLastMissing` (`host`, `why`, `uptime_s`), `payoutFeeOver`,
+    `payoutMaxFee`, `payoutFee`, `lastBlock` (`height`, `time`, `coin`,
+    `hash`, `status`);
+  - stratum: `isUsingFallbackStratum`, `stratumConnected`,
+    `stratumUser`, `stratumURL`, `stratumPort`, `fallbackStratumURL`,
+    `fallbackStratumPort`, `fallbackStratumUser`, `stratumTLS`,
+    `stratumProtocol`, `stratumProtocolActive`, `stratumPlainPublic`,
+    `stratumHeldForCert`.
+
+WarpTune also reads names other firmwares use (`chiptemp1`/`2`,
+`maxCurrentA`, `minVoltage`, `maxVoltage`, `coreCurrentFaultA`,
+`counterRestarts`, `lastBlockHash`/`Status`/`Time`); WarpAxe does not
+send them and does not promise them.
+
 ## `PATCH /api/system`
 
 - Takes any subset of the settings keys (`/api/v1/config` shows them).
