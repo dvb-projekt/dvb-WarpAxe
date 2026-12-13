@@ -20,8 +20,10 @@ From v1.0.0 on, WarpAxe follows semantic versioning:
   value that 1.x accepted.
 
 A stored settings document from any 1.x release reads in every later
-1.x release, and a 1.x release can be installed over a newer one (a
-rollback) without losing the settings.
+1.x release. A 1.x release installed over a newer one (a rollback) reads
+the newer document and keeps every setting it knows; the settings it
+does not know are lost at its first save (a PATCH, a migration) and are
+back at their defaults after the next upgrade.
 
 ## Promised routes
 
@@ -71,8 +73,8 @@ differ.
 | Key | WarpAxe | AxeOS |
 |---|---|---|
 | `hashRate` | GH/s over the last 10 minutes (= `hashRate_10m`); the current figure is `hashRate_now`. A clock or voltage step shows in `hashRate_now` first. | The current chip-counter sum. |
-| `ipv6` | The station's first global IPv6 address (string), null without one. **Changed in v0.1.57**: it was the IPv6 switch, which is now `ipv6Enabled`. | The same address. |
-| `fanspeed` | Real duty in percent on EMC2101 boards (since v0.1.53, README). | The register value. |
+| `ipv6` | The station's first global (or unique-local) IPv6 address, `""` without one; never a link-local address. **Changed in v0.1.57**: it was the IPv6 switch, which is now `ipv6Enabled`. | An IPv6 address of the station, `""` without one; it can be a link-local address with `%zone`. |
+| `fanspeed` | Real duty in percent, on EMC2101 boards read back from the chip (since v0.1.53, README). | The duty last set, in percent (a float). |
 | `temp` | The hotter chip on two-diode boards; `temp2` only there, -1 without a reading (README). | The board's chip reading. |
 | `boardVersion`, `deviceModel` | The board profile's name (`bitaxe-gamma`, `nerdqaxe-plusplus`…): WarpAxe runs boards of several makers, and the name says which profile drives it. | A board number (`601`) and a family (`Gamma`). |
 | `version` | `warpaxe <semver>` | ESP-Miner's version. |
@@ -180,7 +182,11 @@ send them and does not promise them.
   - A float for an integer setting is rounded (`frequency: 525.0` →
     525, `562.5` → 563).
   - `displayTimeout: -1` (AxeOS: never off) is stored as 0, WarpAxe's
-    never off.
+    never off. **`displayTimeout: 0` means never off in WarpAxe**, where
+    AxeOS turns the display off at once; WarpAxe has no display-off
+    setting (the night mode dims it), and a tool that sends 0 for "off"
+    gets "never off". The import of AxeOS's settings maps its 0 to one
+    minute.
   - `ipv6` as a string or null (the address, read back from the
     status) is dropped; the switch keeps its value.
   - AxeOS's 0/1 for a switch is taken as false/true.
@@ -192,7 +198,10 @@ send them and does not promise them.
   `overheat_mode` (WarpAxe: `POST /api/v1/overheat/reset`).
 - A browser on another origin cannot PATCH: there is no CORS preflight
   answer, on purpose, so a web page a user opens cannot change the
-  miner's settings.
+  miner's settings. This covers PATCH (a JSON body) only: a form POST
+  needs no preflight, so a page can still reach the POST routes
+  (restart, chips off, download mode, update install). The miner's
+  API is meant for the local network; it has no login, as AxeOS's.
 
 ## The stored settings
 
@@ -217,7 +226,7 @@ One JSON document in NVS (namespace `warpaxe`, key `config`, at most
 | `manualFanSpeed` and `temptarget` shown in the status, ignored in a PATCH (200, nothing done). | Taken as aliases. |
 | `frequency: 525.0` refused with 400; AxeOS stores the clock as a float. | Rounded. |
 | `displayTimeout: -1` refused with 400. | Taken as never off. |
-| `ipv6` a boolean, AxeOS's an address. | `ipv6` is the address, `ipv6Enabled` the switch; a PATCH takes both, an address sent back is dropped. |
+| `ipv6` a boolean, AxeOS's an address. | `ipv6` is the address (`""` without one), `ipv6Enabled` the switch; a PATCH takes both, an address sent back is dropped and does not hide `ipv6Enabled` in the same body. |
 | No promised route for the settings. | `GET /api/v1/config`. |
 | `fans[1].mode` ignored `linkFans`: linked fans showed as manual, a fan on its own loop as linked. | 3 linked, 2 own loop, 0 manual, as the fan loop decides. |
 | `GET /bootloader` restarted the miner into download mode on any GET (a prefetch, a link preview). | The page shows a button that posts; the handbook's address stays. |

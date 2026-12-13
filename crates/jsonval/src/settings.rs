@@ -45,10 +45,13 @@ pub fn normalize_patch(
             .iter()
             .find(|(alias, _)| alias == k)
             .map_or(k.as_str(), |(_, to)| *to);
-        if key != k && body.contains_key(key) {
+        // The settings key wins over its alias, unless it is the status
+        // echo of `ipv6` (an address, dropped below): a tool that sends
+        // back what it read carries both `ipv6` and `ipv6Enabled`.
+        if key != k && body.get(key).is_some_and(|c| !is_echoed_address(key, c)) {
             continue;
         }
-        if key == "ipv6" && (v.is_string() || v.is_null()) {
+        if is_echoed_address(key, v) {
             continue;
         }
         let v = match (key, current.get(key)) {
@@ -59,6 +62,12 @@ pub fn normalize_patch(
         out.insert(key.to_string(), v);
     }
     out
+}
+
+/// `ipv6` as `/api/system/info` shows it: the address, a string ("" or
+/// null without one), not the switch.
+fn is_echoed_address(key: &str, v: &Value) -> bool {
+    key == "ipv6" && (v.is_string() || v.is_null())
 }
 
 fn is_integer(v: &Value) -> bool {
@@ -286,5 +295,16 @@ mod tests {
     fn not_an_object_is_none() {
         assert!(read_lenient::<S>(b"[1,2]").is_none());
         assert!(read_lenient::<S>(b"{broken").is_none());
+    }
+
+    #[test]
+    fn an_echoed_status_keeps_the_ipv6_switch() {
+        for addr in [json!("2001:db8::1"), json!(""), Value::Null] {
+            let out = normalize_patch(
+                &obj(json!({"ipv6": addr, "ipv6Enabled": false})),
+                &current(),
+            );
+            assert_eq!(out, obj(json!({"ipv6": false})));
+        }
     }
 }

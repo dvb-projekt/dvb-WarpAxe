@@ -62,7 +62,8 @@ build stops with "xtensa-esp32s3-elf-gcc not found". The wrapper and
 `xtensa-esp-elf-gcc` would produce big-endian objects.
 
 First flash (board in ROM download mode: BOOT held while plugging in, or
-`GET /bootloader` on a running WarpAxe/proof firmware):
+`curl -X POST http://<miner>/api/v1/bootloader` on a running WarpAxe; since
+v0.1.57 `GET /bootloader` only shows a page with the button):
 
 ```bash
 OUT=$(ls -d target/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out | head -1)

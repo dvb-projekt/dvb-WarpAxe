@@ -384,10 +384,10 @@ pub fn system_info() -> serde_json::Value {
     // IPv6 (`docs/17`): the setting, the station's addresses that reach
     // beyond the link (global, unique local), and the address and family
     // the live pool connection went to (null while none is up).
-    // `ipv6` is the address, as in AxeOS (a string, null without one);
-    // the switch is `ipv6Enabled` (docs/28; a PATCH takes both names).
+    // `ipv6` is the address, as in AxeOS (always a string, "" without
+    // one); the switch is `ipv6Enabled` (docs/28; a PATCH takes both).
     let ip6 = crate::net::dial::global_ipv6();
-    v["ipv6"] = json!(ip6.first().map(|a| a.to_string()));
+    v["ipv6"] = json!(ip6.first().map_or_else(String::new, |a| a.to_string()));
     v["ipv6Enabled"] = json!(cfg.ipv6);
     v["ipv6Addresses"] = ip6
         .iter()
@@ -2007,7 +2007,7 @@ fn bootloader(
 ) -> Result<(), EspIOError> {
     log::warn!("api: download mode requested from {}", peer(&mut req));
     let mut r = req.into_ok_response()?;
-    r.write_all(b"rebooting into ROM download mode; clear RTC_CNTL_OPTION1_REG before the reset that should start the app\n")?;
+    r.write_all(b"Restarting into download mode. Flash it over the USB cable now; the flasher starts the firmware again afterwards. (Without a flasher: clear RTC_CNTL_OPTION1_REG, or power it off completely.)\n")?;
     r.flush()?;
     crate::update::submit_restart(crate::update::Work::Bootloader);
     Ok(())

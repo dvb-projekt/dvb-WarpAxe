@@ -111,7 +111,9 @@ within two seconds and the session is rebuilt. `PATCH /api/system`
 
 ## API
 
-`/api/system/info`: `ipv6` (the setting), `ipv6Addresses` (global and
+`/api/system/info`: `ipv6Enabled` (the setting; until v0.1.56 it was
+`ipv6`, which since v0.1.57 is the first address as in AxeOS, `""`
+without one, docs/28), `ipv6Addresses` (global and
 unique-local addresses of the station, of the Ethernet cable while IPv6
 goes over it), `poolAddress` and
 `poolAddressFamily` (`"IPv4"`/`"IPv6"`, null while no session is up),
