@@ -217,7 +217,13 @@ fn cut(s: &str, n: usize) -> String {
 }
 
 fn coded(c: &'static str, p: &[(&str, Value)]) -> Detail {
-    let p = p.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    // Inserted one by one: collecting into the map sorts the pairs first,
+    // about 3 KB of sort code in the image for a few keys (docs/16).
+    let mut m = Map::new();
+    for (k, v) in p {
+        m.insert(k.to_string(), v.clone());
+    }
+    let p = m;
     Detail {
         c,
         p,

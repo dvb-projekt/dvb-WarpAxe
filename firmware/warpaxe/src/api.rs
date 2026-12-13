@@ -1235,17 +1235,15 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let Some(s) = scan else {
             return reply_json(req, 500, &json!({"error": "scan lost"}));
         };
-        let regs: serde_json::Map<String, serde_json::Value> = s
-            .values
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                (
-                    format!("0x{:02x}", usize::from(s.from) + i),
-                    v.map_or(serde_json::Value::Null, |v| json!(format!("0x{v:08x}"))),
-                )
-            })
-            .collect();
+        // One insert per register: a `collect` into the map sorts the
+        // pairs first, 4 KB of sort code for this one page (docs/16).
+        let mut regs = serde_json::Map::new();
+        for (i, v) in s.values.iter().enumerate() {
+            regs.insert(
+                format!("0x{:02x}", usize::from(s.from) + i),
+                v.map_or(serde_json::Value::Null, |v| json!(format!("0x{v:08x}"))),
+            );
+        }
         let answered = s.values.iter().filter(|v| v.is_some()).count();
         reply_json(
             req,
