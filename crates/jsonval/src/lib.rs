@@ -20,6 +20,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod settings;
+
 /// What the macro expands to. Not for use by hand.
 #[doc(hidden)]
 pub mod __rt {

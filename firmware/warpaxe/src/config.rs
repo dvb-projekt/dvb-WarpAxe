@@ -442,10 +442,19 @@ pub fn init(part: EspDefaultNvsPartition) -> anyhow::Result<()> {
     let mut cfg = match nvs.get_raw(KEY, &mut buf) {
         Ok(Some(bytes)) => match serde_json::from_slice::<Config>(bytes) {
             Ok(c) => c,
-            Err(e) => {
-                log::warn!("config: stored JSON unreadable ({e}), using defaults");
-                Config::default()
-            }
+            // One key that no longer fits (a type changed between
+            // versions, a value out of range) costs that key, not the
+            // whole document: Wi-Fi and pool stay (docs/28).
+            Err(e) => match warpaxe_jsonval::settings::read_lenient::<Config>(bytes) {
+                Some((c, skipped)) => {
+                    log::warn!("config: stored JSON unreadable as a whole ({e}); {skipped:?} back to defaults, the rest kept");
+                    c
+                }
+                None => {
+                    log::warn!("config: stored JSON unreadable ({e}), using defaults");
+                    Config::default()
+                }
+            },
         },
         _ => Config::default(),
     };
@@ -1671,7 +1680,14 @@ impl Config {
 /// Apply a JSON object of AxeOS-named fields, persist, return the result.
 pub fn patch(v: &serde_json::Value) -> anyhow::Result<Config> {
     let mut cur = serde_json::to_value(get())?;
-    if let (Some(dst), Some(src)) = (cur.as_object_mut(), v.as_object()) {
+    // AxeOS's names and number forms (docs/28): `manualFanSpeed`,
+    // `temptarget`, `525.0`, `displayTimeout: -1`. The API does it
+    // before its checks already; again here for every other caller.
+    let src = match (cur.as_object(), v.as_object()) {
+        (Some(c), Some(b)) => Some(warpaxe_jsonval::settings::normalize_patch(b, c)),
+        _ => None,
+    };
+    if let (Some(dst), Some(src)) = (cur.as_object_mut(), src.as_ref()) {
         for (k, val) in src {
             if let Some(old) = dst.get(k) {
                 // null clears the power supply (it is optional): 0 = unknown.
