@@ -272,15 +272,15 @@ time of the measurement; the figures do not simply add up.
 
 | Candidate | Saved | Why it was left |
 |---|---|---|
-| `lto = "fat"` | 142,448 | Recompiles everything as one unit: the mining loop, the chip driver and every stack frame change. Hashrate and `minerStackFree` have to be measured on each board family. |
+| `lto = "fat"` | 142,448 | Taken for v0.1.57 after a run on every board family: see "Whole-program build" below. |
 | `opt-level = "z"` for everything | 68,272 | The same, and slower code where it was inlined before. |
-| `codegen-units = 1` | 38,160 | The same in small. |
-| `CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT` | 53,472, and 6,896 bytes of internal RAM (`.iram0.text` −4,468, `.dram0.data` −2,428) | An ESP-IDF assert then says only where (the PC), no longer file, line and expression. The core dump is unchanged. A decision about crash reports, not about size alone. |
+| `codegen-units = 1` | 38,160 | Taken for v0.1.57 together with `lto`: see below. |
+| `CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT` | 53,472, and 6,896 bytes of internal RAM (`.iram0.text` −4,468, `.dram0.data` −2,428) | Taken for v0.1.57 (the owner's decision, 2026-12-12): see below. |
 | `CONFIG_NEWLIB_NANO_FORMAT` (ROM printf) | 44,624 | Taken for v0.1.47 after the check one by one: see "Nano printf" below. |
 | `Config` read through one parser instead of two | 35,120 | Taken for v0.1.50 the other way round, without the boot's tree: see "One `Config` parser" below. |
 | `CONFIG_LWIP_IPV6=n` | 25,808 (`.dram0.bss` −1,768) | A function: no IPv6 address, no AAAA. |
 | `CONFIG_ESP_ERR_TO_NAME_LOOKUP=n` | 7,600 | Error texts in the log and the API turn into numbers. |
-| `opt-level = "z"` for serde_json, esp-idf-svc, anyhow, avalon, diag, displaycfg | 5,808 | Small, and serde_json and esp-idf-svc are in the pool's path. |
+| `opt-level = "z"` for serde_json, esp-idf-svc, anyhow, avalon, diag, displaycfg | 5,808 | Taken for v0.1.57 with alerts and inflate added: see below. |
 
 ### Would change what is seen, or was not worth its risk
 
@@ -439,6 +439,61 @@ so every field the tree holds reads as it would from the tree: same
 `#[serde(default)]` for a missing key, unknown keys ignored by both.
 Migrations (`config::migrate`) run on the
 parsed `Config` after either path, so they are unaffected.
+
+## Whole-program build (v0.1.57, 2026-12-12)
+
+For the v1.0.0 headroom: at least 256 KB below `0x2F0000`, the
+release script's warning line, so that boards after 1.0 do not stop at
+the image size. Four changes on main `40249c5` (v0.1.56), each measured
+on top of the one before:
+
+| | Commit | Saved | Image | Below 0x2F0000 |
+|---|---|---|---|---|
+| v0.1.56 | `40249c5` | | 3,025,200 | 54,992 |
+| `lto = "fat"` | `7f35f20` | 126,864 | 2,898,336 | 181,856 |
+| `codegen-units = 1` | `7f35f20` | 17,056 | 2,881,280 | 198,912 |
+| Silent ESP-IDF asserts | `7b2c3c8` | 55,440 | 2,825,840 | 254,352 |
+| `opt-level = "z"` for eight crates off the mining path | `7f35f20` | 10,352 | 2,815,488 | **264,704** |
+
+The clean build of `7b2c3c8` is 2,815,472 bytes, 264,720 below the
+window. Without the silent asserts it would be about 209 KB.
+
+**What changed.** `firmware/warpaxe/Cargo.toml`'s release profile
+links the whole crate graph as one unit (`lto = "fat"`,
+`codegen-units = 1`); the per-package `opt-level`s still apply, so the
+T-Display-S3's hash loop stays at `opt-level = 3`. serde_json,
+esp-idf-svc, anyhow, `warpaxe-avalon`, `-diag`, `-displaycfg`,
+`-alerts` and `-inflate` build with `opt-level = "z"`: none is on the
+path from a job to the chip or from a nonce to the pool. Rust only:
+ESP-IDF's C code is built by its own CMake as before.
+
+**Silent asserts.** `CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT`:
+an ESP-IDF `assert` that fails reports the PC instead of file, line
+and expression. The core dump is the same, and the PC resolves
+against the release ELF kept for every version
+(`~/.config/warppool/warpaxe-release-elf/`). Rust panics keep their
+file and line.
+
+**RAM.** Against v0.1.56: `.iram0.text` −2,744, `.dram0.data` −2,584
+bytes, `.dram0.bss` −32. Free internal heap the same within the
+spread (100–126 KB on the fleet after 17 h, as on v0.1.56).
+
+**Stacks.** `minerStackFree` falls from 5,752 to 5,152–5,240 bytes on
+every board family: inlining puts more into the miner thread's
+frames. It stayed there overnight. Other threads' high-water marks
+were not compared.
+
+**Device run.** `7b2c3c8` on Gaia (BM1370), NerdQAxe++ (4× BM1370),
+Gamma (BM1370), NerdOctaxe (8 chips), NerdNOS (BM1397) and Naja Duo
+(BM1373), the T-Display-S3 on the same commits merged into its 802.11k/v
+branch; 17–19 h overnight: no reboot, no core dump, 0 rejects in about
+27,000 shares, no fallback, hashrate in each board's usual range
+(Gamma 1,131 of 1,071 expected, Octaxe 10,213 of 10,200, NerdQAxe++
+4,783 of 4,814; the devkit's CPU miner 334 kH/s as before).
+
+**Checks on the image.** `check-stack-realign.py` (no realignment
+without `movsp`), `check-printf.py` (19 misread specs, none that
+crashes, 22 before) and the CA bundle check pass.
 
 ## Still to check on devices
 
