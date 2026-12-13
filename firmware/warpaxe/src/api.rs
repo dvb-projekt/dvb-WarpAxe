@@ -384,8 +384,12 @@ pub fn system_info() -> serde_json::Value {
     // IPv6 (`docs/17`): the setting, the station's addresses that reach
     // beyond the link (global, unique local), and the address and family
     // the live pool connection went to (null while none is up).
-    v["ipv6"] = json!(cfg.ipv6);
-    v["ipv6Addresses"] = crate::net::dial::global_ipv6()
+    // `ipv6` is the address, as in AxeOS (a string, null without one);
+    // the switch is `ipv6Enabled` (docs/28; a PATCH takes both names).
+    let ip6 = crate::net::dial::global_ipv6();
+    v["ipv6"] = json!(ip6.first().map(|a| a.to_string()));
+    v["ipv6Enabled"] = json!(cfg.ipv6);
+    v["ipv6Addresses"] = ip6
         .iter()
         .map(|a| serde_json::Value::from(a.to_string()))
         .collect();
@@ -499,7 +503,10 @@ fn nerd_fans(
         {"label": "M2", "mode": if cfg.autofanspeed { 2 } else { 0 }, "manualSpeed": cfg.fanspeed,
          "overheatTemp": chip_limit, "pid": gains(target),
          "rpm": b.fan_rpm, "speedPerc": b.fan_pct},
-        {"label": "M1", "mode": if cfg.autofanspeed2 { 3 } else { 0 }, "manualSpeed": cfg.manual_fan_speed2,
+        // NerdOS's modes for the second fan: 3 = linked to the first,
+        // 2 = its own control loop (the regulator), 0 = manual. The fan
+        // loop asks `linkFans` first (board.rs), so does this.
+        {"label": "M1", "mode": if cfg.link_fans { 3 } else if cfg.autofanspeed2 { 2 } else { 0 }, "manualSpeed": cfg.manual_fan_speed2,
          "overheatTemp": p.vr_stop_c.round() as u32, "pid": gains(vr_target(cfg)),
          "rpm": b.fan2_rpm.unwrap_or(0), "speedPerc": b.fan2_pct.unwrap_or(0)},
     ])
@@ -575,6 +582,18 @@ fn asic_options() -> Option<serde_json::Value> {
         "ecoFrequency": 0, "ecoVoltage": 0,
         "frequencyOptions": c.frequency_options, "voltageOptions": c.voltage_options,
     }))
+}
+
+/// A PATCH body in the settings' own keys and number forms
+/// (`warpaxe_jsonval::settings::normalize_patch`); anything but an
+/// object as it came.
+fn axeos_forms(v: serde_json::Value) -> serde_json::Value {
+    match (&v, serde_json::to_value(config::get())) {
+        (serde_json::Value::Object(body), Ok(serde_json::Value::Object(cur))) => {
+            serde_json::Value::Object(warpaxe_jsonval::settings::normalize_patch(body, &cur))
+        }
+        _ => v,
+    }
 }
 
 /// A PATCH outside the board's absolute limits is refused whole, as
@@ -1174,6 +1193,18 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         reply_json(req, 200, &v1_state())
     })?;
 
+    // The settings document as `PATCH /api/system` takes it, secrets as
+    // "***" (the PATCH reply's form). Promised from v1.0 (docs/28);
+    // `/api/v1/state` around it is internal.
+    server.fn_handler("/api/v1/config", Method::Get, |req| {
+        diag::HTTP_HITS.fetch_add(1, Ordering::Relaxed);
+        reply_json(
+            req,
+            200,
+            &serde_json::to_value(config::get().redacted()).unwrap_or_default(),
+        )
+    })?;
+
     // Diagnostics, not in the UI: the raw registers of one chip, read
     // between the work. ?chip=0&from=0x80&to=0x9f (hex or decimal, at
     // most 64 registers); a register the chip did not answer is null.
@@ -1272,7 +1303,9 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let body = read_body(&mut req, 4096)?;
         // The payout check's two settings before the change (docs/23).
         let pay_before = config::with(|c| (c.payout_max_fee, c.payout_check));
-        match serde_json::from_slice::<serde_json::Value>(&body) {
+        // AxeOS's names and number forms first (docs/28), so the limits,
+        // the pool check and every follow-up below see the settings keys.
+        match serde_json::from_slice::<serde_json::Value>(&body).map(axeos_forms) {
             Ok(v) if limits_refuse(&v).is_some() => {
                 let why = limits_refuse(&v).unwrap_or_default();
                 reply_json(req, 400, &json!({ "error": why }))
@@ -1922,7 +1955,15 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
 
     // The flash-back path: into ROM download mode, PHY handed to Serial/JTAG.
     server.fn_handler("/api/v1/bootloader", Method::Post, |req| bootloader(req))?;
-    server.fn_handler("/bootloader", Method::Get, |req| bootloader(req))?;
+    // The handbook's way in (`http://<miner>/bootloader`): a page with
+    // one button that posts the request. A GET alone (a link preview, a
+    // browser that prefetches) no longer restarts the miner (docs/28).
+    server.fn_handler("/bootloader", Method::Get, |req| {
+        let mut r =
+            req.into_response(200, None, &[("Content-Type", "text/html; charset=utf-8")])?;
+        r.write_all(BOOTLOADER_PAGE.as_bytes())?;
+        Ok::<(), EspIOError>(())
+    })?;
 
     let (n, max) = handler_count();
     log::info!("api: {n} of {max} handler slots used");
@@ -1955,6 +1996,13 @@ impl Counted<'_> {
         Ok(self)
     }
 }
+
+/// `GET /bootloader`: what it does, and the button that does it.
+const BOOTLOADER_PAGE: &str = "<!doctype html><meta name=viewport content='width=device-width'>\
+<title>Download mode</title><body style='font-family:sans-serif;max-width:32em;margin:2em auto'>\
+<h1>ROM download mode</h1><p>The miner stops and restarts into the ESP32-S3's download mode, \
+for a flasher over the USB cable. It stays there until it is flashed or powered off.</p>\
+<form method=post action='/api/v1/bootloader'><button>Restart into download mode</button></form>";
 
 fn bootloader(
     mut req: Request<&mut esp_idf_svc::http::server::EspHttpConnection<'_>>,
