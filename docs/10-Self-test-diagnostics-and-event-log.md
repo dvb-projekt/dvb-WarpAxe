@@ -139,6 +139,20 @@ first start's own test before a pool is entered. The stored result and
 `selfTest.passed` do not say that checks were skipped; `judged` and the
 checks' own `status` do.
 
+**A board without chips** (the T-Display-S3, since v0.1.57): the same
+60-s window over its CPU miner. `hashrate` is its rate at the end of
+the window (its last 30 s) as a percent of the rate it measured at
+start-up with nothing else running (`probeKhs`, the uncontended
+ceiling), at least 80 % as for a chip; `errors` counts the SHA unit's
+results the software re-hash contradicted during the window
+(`hwMismatch` + `hwSpotBad`), none allowed; `temperature` is the
+ESP32-S3's die sensor against the board's stop line. Three checks are
+judged there; until v0.1.56 none were, and the run still read PASS.
+
+**Nothing judged:** a run in which no check could be judged has no
+verdict: `passed` is null (it was true until v0.1.56), the web UI says
+"nothing checked" and the display shows a dash, never PASS.
+
 **Result:** `GET /api/v1/selftest` → `state`, `passed`, `judged`,
 `failed`, `durationS`, `frequency`, `coreVoltage`, the 60-s figure per
 chip (`chips[]`: GH/s, percent of nominal, error percent, the domains'

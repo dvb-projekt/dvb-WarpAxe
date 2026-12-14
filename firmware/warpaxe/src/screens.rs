@@ -2171,13 +2171,15 @@ fn selftest_screen(c: &mut Canvas, t: f32) {
         );
         return;
     };
-    let (word, col) = if r.passed() {
-        ("PASS", gfx::OK)
-    } else {
-        ("FAIL", gfx::ERR)
+    let (word, col) = match r.verdict() {
+        Some(true) => ("PASS", gfx::OK),
+        Some(false) => ("FAIL", gfx::ERR),
+        None => ("-", gfx::WARN),
     };
     c.text(&TITLE, 12, 56, col, word, Align::Left);
-    let line = if r.passed() {
+    let line = if r.verdict().is_none() {
+        l("Nothing could be checked", "Nichts ließ sich prüfen").to_string()
+    } else if r.passed() {
         l(
             "{n} of {m} checks passed",
             "{n} von {m} Prüfungen bestanden",
@@ -2835,7 +2837,11 @@ fn oled_event(o: &mut Oled, ev: Event, t: f32, rng: &mut u32) {
                 oled_center(o, 6, &format!("{title} {} %", s.progress));
                 oled_center(o, 19, &oled_str(&step_name(s.step, s.progress)));
             } else if let Some(r) = s.report {
-                let word = if r.passed() { "PASS" } else { "FAIL" };
+                let word = match r.verdict() {
+                    Some(true) => "PASS",
+                    Some(false) => "FAIL",
+                    None => "-",
+                };
                 oled_center(
                     o,
                     6,
@@ -2846,6 +2852,7 @@ fn oled_event(o: &mut Oled, ev: Event, t: f32, rng: &mut u32) {
                     },
                 );
                 let line = match r.outcomes.iter().find(|x| x.status == Status::Fail) {
+                    None if r.judged() == 0 => oled_str(l("NOTHING CHECKED", "NICHTS GEPRÜFT")),
                     None => format!("{}/{} OK", r.judged(), r.judged()),
                     Some(x) => {
                         let mut n = oled_str(check_name(x.check));

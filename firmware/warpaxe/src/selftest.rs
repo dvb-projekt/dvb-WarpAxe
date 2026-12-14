@@ -45,8 +45,8 @@ use std::time::{Duration, Instant};
 
 use warpaxe_jsonval::json;
 use warpaxe_board::selftest::{
-    judge, BoardReadings, Check, FanReadings, Limits, Note, PhaseReadings, Report, Status, Window,
-    CHECKS,
+    judge, BoardReadings, Check, CpuReadings, FanReadings, Limits, Note, PhaseReadings, Report,
+    Status, Window, CHECKS,
 };
 
 use crate::{board, config, diag, events, miner};
@@ -203,6 +203,11 @@ fn readings(cfg: &config::Config) -> BoardReadings {
     let profile = board::profile();
     let regulator_fault =
         b.overheat_cause == Some("power") || b.power_fault_codes.iter().any(|c| *c != "temp_warn");
+    // A board without chips (the T-Display-S3) hashes on the ESP32-S3:
+    // its die sensor is the chip temperature there.
+    let die = (profile.asic_count == 0)
+        .then(crate::cpuminer::die_temp_c)
+        .flatten();
     BoardReadings {
         chips_found: m.chips,
         chips_expected: board::chips_expected(),
@@ -212,14 +217,15 @@ fn readings(cfg: &config::Config) -> BoardReadings {
         core_set_mv: cfg.core_voltage,
         core_actual_mv: b.vout_mv.map(|v| profile.core_mv_for_vout(v / 1000.0)),
         regulator_fault,
-        has_thermal: b.has_thermal,
-        chip_temp_c: b.temp_c,
+        has_thermal: b.has_thermal || die.is_some(),
+        chip_temp_c: die.or(b.temp_c),
         chip_limit_c: profile.chip_limit_c(cfg.overheat_temp),
         vr_temp_c: b.vr_temp_c.map(|c| c as f32),
         vr_limit_c: profile.vr_stop_c,
         vin_v: b.vin_mv.map(|v| v / 1000.0),
         nominal_v: f32::from(profile.nominal_voltage_v),
         phases: PhaseReadings::NotStacked,
+        cpu: None,
     }
 }
 
@@ -293,6 +299,40 @@ fn perform(cfg: &config::Config) -> Outcome {
         }
     }
     let first = readings(cfg);
+    // A board without chips: the same window over its CPU miner, the
+    // rate at the end (its last 30 s) against the ceiling it measured at
+    // start-up, and the SHA unit's results the software contradicted in
+    // between. Without work from a pool nothing is judged but the die.
+    let mut cpu = None;
+    if profile.asic_count == 0 && first.has_work {
+        let start = crate::cpuminer::info();
+        let mut without_work = 0;
+        for i in 0..WINDOW_S {
+            if !wait(Duration::from_secs(1)) {
+                return Err("cancelled");
+            }
+            if crate::stratum::tip().is_none() {
+                without_work += 1;
+            }
+            update(|r| {
+                r.state = State::Running {
+                    step: "hashrate",
+                    progress: (5 + 80 * (i + 1) / WINDOW_S) as u8,
+                };
+            });
+        }
+        if without_work <= WORK_LOST_S {
+            let end = crate::cpuminer::info();
+            cpu = Some(CpuReadings {
+                khs: end.khs_now as f32,
+                ceiling_khs: (end.probe_khs[0] + end.probe_khs[1]) as f32,
+                sha_faults: end
+                    .hw_mismatch
+                    .wrapping_sub(start.hw_mismatch)
+                    .saturating_add(end.hw_spot_bad.wrapping_sub(start.hw_spot_bad)),
+            });
+        }
+    }
     // The hash window, while the chain hashes: it needs work from a
     // pool. Without any the chain is up and counts nothing, and the
     // hash checks are skipped (`Note::NoWork`), not failed at 0 %.
@@ -422,6 +462,7 @@ fn perform(cfg: &config::Config) -> Outcome {
     // second's.
     last.has_work = has_work;
     last.phases = phases;
+    last.cpu = cpu;
     Ok((last, window, fan))
 }
 
@@ -540,7 +581,7 @@ pub fn status_json() -> serde_json::Value {
         "state": state, "id": r.id, "step": step, "progress": progress, "abortReason": abort,
         "startedAt": (r.started_unix > 0).then_some(r.started_unix), "startedUptime": r.started_uptime,
         "finishedAt": r.finished_unix.filter(|t| *t > 0), "finishedUptime": r.finished_uptime, "durationS": r.duration_s,
-        "passed": r.report.map(|rep| rep.passed()), "judged": r.report.map(|rep| rep.judged()), "failed": r.report.map(|rep| rep.failed()),
+        "passed": r.report.and_then(|rep| rep.verdict()), "judged": r.report.map(|rep| rep.judged()), "failed": r.report.map(|rep| rep.failed()),
         "frequency": r.frequency_mhz, "coreVoltage": r.core_mv, "board": board::profile().name, "asic": board::chip().name,
         "version": crate::api::VERSION, "windowS": WINDOW_S, "fanHoldS": FAN_HOLD_S, "samples": r.samples,
         "checks": checks, "chips": chips,
@@ -559,7 +600,7 @@ pub fn brief() -> serde_json::Value {
                 State::Done => "done",
                 State::Aborted(_) => "aborted",
             };
-            json!({ "state": state, "id": r.id, "passed": r.report.map(|rep| rep.passed()), "finishedAt": r.finished_unix.filter(|t| *t > 0), "finishedUptime": r.finished_uptime })
+            json!({ "state": state, "id": r.id, "passed": r.report.and_then(|rep| rep.verdict()), "finishedAt": r.finished_unix.filter(|t| *t > 0), "finishedUptime": r.finished_uptime })
         }
     }
 }

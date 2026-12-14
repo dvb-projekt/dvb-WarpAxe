@@ -15,6 +15,7 @@
 //! | Check | Limit | Basis |
 //! |---|---|---|
 //! | chip count | = the configured or profile count | ESP-Miner stops at a count mismatch in `asic_initialize` |
+//! | CPU board (T-Display-S3) | hash rate ≥ 80 % of the rate it measured at start-up with nothing else running; no SHA-unit result the software re-hash contradicts; the ESP32-S3's die temperature below the board's stop line | the chip lines' measures, for a board whose hashing unit is the ESP32-S3 |
 //! | hashrate per chip | ≥ 80 % of small cores × clock, averaged over the window | ESP-Miner wants ≥ 85 % of the nominal total from nonces (`hashrate_test_percentage_target`, line 591–594, 737); the fleet's chip counters average 99–101 % over a minute (BM1370, BM1373) and 88 % on the BM1397, whose rate register is what it reports (2026-10-21) |
 //! | domains | each ≥ 67 % of the chip's expected share, averaged; a sample above 3× the share is implausible and dropped | ESP-Miner `SELF_TEST_DOMAIN_HASHRATE_TOLERANCE` 0.33 (line 35, 677–678), `max_plausible_hashrate` 3× (137) |
 //! | error rate | BM1370 ≤ 5 %, BM1373 ≤ 8 %, none on the BM1397 | ESP-Miner has no error-rate check; the fleet runs BM1370 chips at 0–1.3 % at stock and max points and 2.6 % at WarpTune's eco point (the Nano, 2026-10-21), the BM1373 at 3–6 % (docs/05). The rate is a tuning figure as much as a hardware one (it rises as the voltage drops), so the line sits well above any tuned point and the measured value is always reported |
@@ -188,9 +189,9 @@ impl Note {
 /// | Check | value | limit | value2 | limit2 |
 /// |---|---|---|---|---|
 /// | chips | found | expected | | |
-/// | hashrate | the worst chip's % of nominal | minimum % | | |
+/// | hashrate | the worst chip's % of nominal (a CPU board: its rate as % of its start-up ceiling) | minimum % | | |
 /// | domains | the worst domain's % of its share | minimum % | | |
-/// | errors | the worst chip's error % | maximum % | | |
+/// | errors | the worst chip's error % (a CPU board: SHA-unit results the software contradicted) | maximum % (0) | | |
 /// | coreVoltage | measured mV | set mV | allowed deviation mV | |
 /// | regulator | | | | |
 /// | phases | the weakest phase's A (`phase` names it) | minimum A | all phases together, A | |
@@ -264,6 +265,13 @@ impl Report {
     /// No check failed (skipped ones do not count).
     pub fn passed(&self) -> bool {
         self.failed() == 0
+    }
+
+    /// The verdict to show: `None` when no check could be judged (a board
+    /// with nothing to measure, a CPU board without pool work and without
+    /// its die sensor), so that is never shown as a pass.
+    pub fn verdict(&self) -> Option<bool> {
+        (self.judged() > 0).then(|| self.passed())
     }
 
     /// How many checks failed.
@@ -553,6 +561,24 @@ pub struct BoardReadings {
     pub nominal_v: f32,
     /// The regulator's phases, each read on its own.
     pub phases: PhaseReadings,
+    /// A board without chips that hashes on its own CPU (the
+    /// T-Display-S3): what its miner did over the window. `None` on a
+    /// board with chips, and on a CPU board whose miner has no work.
+    pub cpu: Option<CpuReadings>,
+}
+
+/// The CPU miner over the test window (a board without chips).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CpuReadings {
+    /// Its rate at the end of the window, kH/s.
+    pub khs: f32,
+    /// What it measured at start-up with nothing else running, kH/s:
+    /// the ceiling the rate is judged against ([`Limits::chip_min_ratio`]
+    /// of it, as a chip's against its cores × clock).
+    pub ceiling_khs: f32,
+    /// SHA-unit results the software check contradicted during the
+    /// window (`hwMismatch` + `hwSpotBad`); a sound unit has none.
+    pub sha_faults: u32,
 }
 
 /// What the test read from a stacked regulator's phases
@@ -662,7 +688,27 @@ fn worst_chip(w: &Window) -> (f32, u8, bool) {
 
 fn judge_hashrate(limits: &Limits, b: &BoardReadings, w: Option<&Window>) -> Outcome {
     if b.chips_expected == 0 {
-        return Outcome::skip(Check::Hashrate, Note::NotHashing);
+        // The CPU miner, judged as a chip against its own ceiling.
+        let Some(c) = b.cpu.filter(|c| c.ceiling_khs > 0.0) else {
+            let why = if b.has_work {
+                Note::NotHashing
+            } else {
+                Note::NoWork
+            };
+            return Outcome::skip(Check::Hashrate, why);
+        };
+        let ratio = c.khs / c.ceiling_khs;
+        let mut o = Outcome::with(
+            Check::Hashrate,
+            if ratio >= limits.chip_min_ratio {
+                Status::Pass
+            } else {
+                Status::Fail
+            },
+        );
+        o.value = Some(ratio * 100.0);
+        o.limit = Some(limits.chip_min_ratio * 100.0);
+        return o;
     }
     if no_work(b, w) {
         return Outcome::skip(Check::Hashrate, Note::NoWork);
@@ -730,7 +776,26 @@ fn judge_domains(limits: &Limits, b: &BoardReadings, w: Option<&Window>) -> Outc
 
 fn judge_errors(asic: Asic, limits: &Limits, b: &BoardReadings, w: Option<&Window>) -> Outcome {
     if b.chips_expected == 0 {
-        return Outcome::skip(Check::Errors, Note::NotHashing);
+        // The CPU miner: its SHA unit against the software re-hash.
+        let Some(c) = b.cpu else {
+            let why = if b.has_work {
+                Note::NotHashing
+            } else {
+                Note::NoWork
+            };
+            return Outcome::skip(Check::Errors, why);
+        };
+        let mut o = Outcome::with(
+            Check::Errors,
+            if c.sha_faults == 0 {
+                Status::Pass
+            } else {
+                Status::Fail
+            },
+        );
+        o.value = Some(c.sha_faults as f32);
+        o.limit = Some(0.0);
+        return o;
     }
     let Some(max) = limits.error_max_percent(asic) else {
         return Outcome::skip(Check::Errors, Note::NoCounter);
@@ -939,6 +1004,7 @@ mod tests {
             vin_v: Some(5.23),
             nominal_v: 5.0,
             phases: PhaseReadings::NotStacked,
+            cpu: None,
         }
     }
 
@@ -1665,5 +1731,73 @@ mod tests {
         assert_eq!(Status::Skip.id(), "skip");
         assert_eq!(Note::SecondFanMissing.id(), "secondFanMissing");
         assert_eq!(Note::SinglePhase.id(), "singlePhase");
+    }
+
+    fn tdisplay(cpu: Option<CpuReadings>) -> BoardReadings {
+        BoardReadings {
+            chips_found: 0,
+            chips_expected: 0,
+            hashing: false,
+            has_regulator: false,
+            core_actual_mv: None,
+            has_thermal: true,
+            chip_temp_c: Some(51.0),
+            chip_limit_c: 85.0,
+            vr_temp_c: None,
+            vin_v: None,
+            cpu,
+            ..gamma()
+        }
+    }
+
+    #[test]
+    fn a_cpu_board_is_judged_on_its_rate_its_sha_unit_and_its_die() {
+        let ok = CpuReadings {
+            khs: 335.0,
+            ceiling_khs: 339.6,
+            sha_faults: 0,
+        };
+        let r = judge(
+            Asic::Bm1370,
+            &Limits::DEFAULT,
+            &tdisplay(Some(ok)),
+            None,
+            None,
+        );
+        assert_eq!(r.judged(), 3);
+        assert!(r.passed());
+        assert_eq!(r.get(Check::Hashrate).status, Status::Pass);
+        assert_eq!(r.get(Check::Errors).status, Status::Pass);
+        assert_eq!(r.get(Check::Temperature).status, Status::Pass);
+        assert_eq!(r.get(Check::Chips).status, Status::Skip);
+
+        let slow = CpuReadings { khs: 200.0, ..ok };
+        let r = judge(
+            Asic::Bm1370,
+            &Limits::DEFAULT,
+            &tdisplay(Some(slow)),
+            None,
+            None,
+        );
+        assert_eq!(r.first_failure().map(|o| o.check), Some(Check::Hashrate));
+
+        let wrong = CpuReadings {
+            sha_faults: 1,
+            ..ok
+        };
+        let r = judge(
+            Asic::Bm1370,
+            &Limits::DEFAULT,
+            &tdisplay(Some(wrong)),
+            None,
+            None,
+        );
+        assert_eq!(r.first_failure().map(|o| o.check), Some(Check::Errors));
+
+        // No work from a pool: the hash checks are skipped, the die is
+        // still judged.
+        let r = judge(Asic::Bm1370, &Limits::DEFAULT, &tdisplay(None), None, None);
+        assert_eq!(r.judged(), 1);
+        assert_eq!(r.get(Check::Hashrate).status, Status::Skip);
     }
 }
