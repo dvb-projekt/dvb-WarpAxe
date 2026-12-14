@@ -111,5 +111,7 @@
  "Not counted as a block": "Non contato come blocco",
  "Pool sends": "Il pool invia",
  "no Bitcoin work": "nessun lavoro Bitcoin",
- "POOL NOT BTC": "POOL NON BTC"
+ "POOL NOT BTC": "POOL NON BTC",
+ "Nothing could be checked": "Non è stato possibile verificare nulla",
+ "NOTHING CHECKED": "NULLA VERIFICATO"
 }

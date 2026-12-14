@@ -205,9 +205,7 @@ fn readings(cfg: &config::Config) -> BoardReadings {
         b.overheat_cause == Some("power") || b.power_fault_codes.iter().any(|c| *c != "temp_warn");
     // A board without chips (the T-Display-S3) hashes on the ESP32-S3:
     // its die sensor is the chip temperature there.
-    let die = (profile.asic_count == 0)
-        .then(crate::cpuminer::die_temp_c)
-        .flatten();
+    let die = board::devkit().then(crate::cpuminer::die_temp_c).flatten();
     BoardReadings {
         chips_found: m.chips,
         chips_expected: board::chips_expected(),
@@ -290,7 +288,7 @@ fn perform(cfg: &config::Config) -> Outcome {
             }
         }
     }
-    if profile.asic_count > 0 {
+    if profile.asic_count > 0 || board::devkit() {
         let end = Instant::now() + WORK_WAIT;
         while Instant::now() < end && crate::stratum::tip().is_none() {
             if !wait(Duration::from_millis(500)) {
@@ -299,13 +297,19 @@ fn perform(cfg: &config::Config) -> Outcome {
         }
     }
     let first = readings(cfg);
-    // A board without chips: the same window over its CPU miner, the
-    // rate at the end (its last 30 s) against the ceiling it measured at
-    // start-up, and the SHA unit's results the software contradicted in
-    // between. Without work from a pool nothing is judged but the die.
+    // The devkit: the same window over its CPU miner, the rate at the
+    // end (its last finished 30-s figure) against the ceiling it measured
+    // at start-up, and the SHA unit's results the software contradicted
+    // in between. A miner stopped by hand or by the overheat line keeps
+    // its last figures, so it is asked at both ends and every second:
+    // stopped is a failed hash rate, not an old one. Without work from a
+    // pool nothing is judged but the die.
+    let cpu_runs = || !board::shutdown() && !board::overheat() && miner::state().phase == "CPU";
     let mut cpu = None;
-    if profile.asic_count == 0 && first.has_work {
+    let mut has_work = first.has_work;
+    if board::devkit() && has_work {
         let start = crate::cpuminer::info();
+        let mut running = cpu_runs();
         let mut without_work = 0;
         for i in 0..WINDOW_S {
             if !wait(Duration::from_secs(1)) {
@@ -314,6 +318,7 @@ fn perform(cfg: &config::Config) -> Outcome {
             if crate::stratum::tip().is_none() {
                 without_work += 1;
             }
+            running &= cpu_runs();
             update(|r| {
                 r.state = State::Running {
                     step: "hashrate",
@@ -321,9 +326,15 @@ fn perform(cfg: &config::Config) -> Outcome {
                 };
             });
         }
-        if without_work <= WORK_LOST_S {
+        if without_work > WORK_LOST_S {
+            log::warn!(
+                "selftest: the pool sent no work for {without_work} s of the window: hash checks skipped"
+            );
+            has_work = false;
+        } else {
             let end = crate::cpuminer::info();
             cpu = Some(CpuReadings {
+                running: running && cpu_runs(),
                 khs: end.khs_now as f32,
                 ceiling_khs: (end.probe_khs[0] + end.probe_khs[1]) as f32,
                 sha_faults: end
@@ -336,7 +347,6 @@ fn perform(cfg: &config::Config) -> Outcome {
     // The hash window, while the chain hashes: it needs work from a
     // pool. Without any the chain is up and counts nothing, and the
     // hash checks are skipped (`Note::NoWork`), not failed at 0 %.
-    let mut has_work = first.has_work;
     let mut window = None;
     if first.hashing && has_work && first.chips_found > 0 {
         let m = miner::state();

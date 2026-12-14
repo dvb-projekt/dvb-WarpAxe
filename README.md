@@ -1140,7 +1140,8 @@ back at any time with `GET /api/v1/display/frame`.
 The status says one of four things. **Tested**: on our own bench for
 weeks, 24/7, with every release candidate, and the self-test passed
 (all eight on 2026-12-14, on the v0.1.57 candidate); only these are
-marked tested in the web UI and listed in a release's `tested-on.txt`.
+marked tested in the web UI. A release's `tested-on.txt` names the
+boards that release itself ran on before it was published.
 **Runs at a user's**: a user runs it, we have no such board. **Profile
 only**: never run. **Not supported**: recognised, chips left off.
 

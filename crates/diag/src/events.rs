@@ -716,6 +716,10 @@ pub mod detail {
     /// A self-test's verdict: the checks judged when it passed, else the
     /// failed ones (at most [`MAX_FAILS`], with their count).
     pub fn selftest(r: &Report) -> Detail {
+        // No check judged: no verdict, never recorded as a pass.
+        if r.verdict().is_none() {
+            return coded("st_none", &[]);
+        }
         if r.passed() {
             return coded("st_pass", &[("n", Value::from(r.judged()))]);
         }
@@ -899,6 +903,7 @@ pub const CODES: &[&str] = &[
     "power",
     "st_pass",
     "st_fail",
+    "st_none",
 ];
 
 /// The English text of a coded detail; `None` for a code this image
@@ -1104,6 +1109,7 @@ pub fn english(c: &str, p: &Map<String, Value>) -> Option<String> {
             )
         }
         "st_pass" => format!("PASS, {} checks", g("n")),
+        "st_none" => "nothing checked".to_string(),
         "st_fail" => {
             let fails: Vec<String> = p
                 .get("f")

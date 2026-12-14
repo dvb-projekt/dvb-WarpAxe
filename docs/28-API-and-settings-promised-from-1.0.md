@@ -145,7 +145,8 @@ part, but not renamed, retyped or given another unit.
     `faultCause`, `coreCurrentA`, `coreCurrentWarnA`, `boardError`,
     `power_fault`, `powerFaultCodes`, `overheatLatched`,
     `hardware_fault`, `miningPaused`, `selfTest` (`state`, `id`,
-    `passed`, `finishedAt`), `shutdown`, `chainStopped`, `chainPhase`,
+    `passed` — null without a run and, since v0.1.57, when a run
+    judged no check — `finishedAt`), `shutdown`, `chainStopped`, `chainPhase`,
     `vrResets`, `poolsUnavailable`;
   - self-healing: `silentChips`, `chainSilentRestartsSameMv`,
     `coreGroups[]` (`groups`, `active`, `silent`),

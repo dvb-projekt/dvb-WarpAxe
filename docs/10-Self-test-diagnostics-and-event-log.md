@@ -141,9 +141,15 @@ checks' own `status` do.
 
 **A board without chips** (the T-Display-S3, since v0.1.57): the same
 60-s window over its CPU miner. `hashrate` is its rate at the end of
-the window (its last 30 s) as a percent of the rate it measured at
-start-up with nothing else running (`probeKhs`, the uncontended
-ceiling), at least 80 % as for a chip; `errors` counts the SHA unit's
+the window (its last finished 30-s figure) as a percent of the rate it
+measured at start-up with nothing else running (`probeKhs`, the
+uncontended ceiling), at least 80 % as for a chip. In service it runs
+at about 98 % of that; with the SHA unit's pipelining off after a
+failed spot check about 85 %, and a core kept busy by something else
+can push it under the line, which then fails as it should. A miner
+stopped by hand or by the overheat line keeps its last figures, so the
+test asks at both ends and every second and fails `hashrate` with
+`notHashing` when it was stopped; `errors` counts the SHA unit's
 results the software re-hash contradicted during the window
 (`hwMismatch` + `hwSpotBad`), none allowed; `temperature` is the
 ESP32-S3's die sensor against the board's stop line. Three checks are
@@ -151,7 +157,8 @@ judged there; until v0.1.56 none were, and the run still read PASS.
 
 **Nothing judged:** a run in which no check could be judged has no
 verdict: `passed` is null (it was true until v0.1.56), the web UI says
-"nothing checked" and the display shows a dash, never PASS.
+"nothing checked", the display shows a dash and the event log records
+`st_none`, never PASS.
 
 **Result:** `GET /api/v1/selftest` → `state`, `passed`, `judged`,
 `failed`, `durationS`, `frequency`, `coreVoltage`, the 60-s figure per

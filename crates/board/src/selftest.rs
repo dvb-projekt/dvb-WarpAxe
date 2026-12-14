@@ -570,6 +570,9 @@ pub struct BoardReadings {
 /// The CPU miner over the test window (a board without chips).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CpuReadings {
+    /// The miner ran through the whole window (not stopped by hand or by
+    /// the overheat line); a stopped one keeps its last figures.
+    pub running: bool,
     /// Its rate at the end of the window, kH/s.
     pub khs: f32,
     /// What it measured at start-up with nothing else running, kH/s:
@@ -697,6 +700,12 @@ fn judge_hashrate(limits: &Limits, b: &BoardReadings, w: Option<&Window>) -> Out
             };
             return Outcome::skip(Check::Hashrate, why);
         };
+        if !c.running {
+            let mut o = Outcome::with(Check::Hashrate, Status::Fail);
+            o.limit = Some(limits.chip_min_ratio * 100.0);
+            o.note = Note::NotHashing;
+            return o;
+        }
         let ratio = c.khs / c.ceiling_khs;
         let mut o = Outcome::with(
             Check::Hashrate,
@@ -777,7 +786,7 @@ fn judge_domains(limits: &Limits, b: &BoardReadings, w: Option<&Window>) -> Outc
 fn judge_errors(asic: Asic, limits: &Limits, b: &BoardReadings, w: Option<&Window>) -> Outcome {
     if b.chips_expected == 0 {
         // The CPU miner: its SHA unit against the software re-hash.
-        let Some(c) = b.cpu else {
+        let Some(c) = b.cpu.filter(|c| c.ceiling_khs > 0.0 && c.running) else {
             let why = if b.has_work {
                 Note::NotHashing
             } else {
@@ -1753,6 +1762,7 @@ mod tests {
     #[test]
     fn a_cpu_board_is_judged_on_its_rate_its_sha_unit_and_its_die() {
         let ok = CpuReadings {
+            running: true,
             khs: 335.0,
             ceiling_khs: 339.6,
             sha_faults: 0,
@@ -1794,10 +1804,49 @@ mod tests {
         );
         assert_eq!(r.first_failure().map(|o| o.check), Some(Check::Errors));
 
+        // Stopped by hand: its last figures stay, the rate fails.
+        let stopped = CpuReadings {
+            running: false,
+            ..ok
+        };
+        let r = judge(
+            Asic::Bm1370,
+            &Limits::DEFAULT,
+            &tdisplay(Some(stopped)),
+            None,
+            None,
+        );
+        let h = r.get(Check::Hashrate);
+        assert_eq!((h.status, h.note), (Status::Fail, Note::NotHashing));
+        assert_eq!(r.get(Check::Errors).status, Status::Skip);
+        assert_eq!(r.verdict(), Some(false));
+
+        // No ceiling measured: nothing is judged from the miner.
+        let none = CpuReadings {
+            ceiling_khs: 0.0,
+            ..ok
+        };
+        let r = judge(
+            Asic::Bm1370,
+            &Limits::DEFAULT,
+            &tdisplay(Some(none)),
+            None,
+            None,
+        );
+        assert_eq!(r.get(Check::Errors).status, Status::Skip);
+
         // No work from a pool: the hash checks are skipped, the die is
         // still judged.
         let r = judge(Asic::Bm1370, &Limits::DEFAULT, &tdisplay(None), None, None);
         assert_eq!(r.judged(), 1);
         assert_eq!(r.get(Check::Hashrate).status, Status::Skip);
+
+        // Nothing judged at all: no verdict, never a pass.
+        let blind = BoardReadings {
+            has_thermal: false,
+            ..tdisplay(None)
+        };
+        let r = judge(Asic::Bm1370, &Limits::DEFAULT, &blind, None, None);
+        assert_eq!((r.judged(), r.verdict()), (0, None));
     }
 }
