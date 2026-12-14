@@ -1141,6 +1141,7 @@ mod selftest_window {
             vin_v: Some(5.1),
             nominal_v: 5.0,
             phases: warpaxe_board::selftest::PhaseReadings::NotStacked,
+            cpu: None,
         }
     }
 

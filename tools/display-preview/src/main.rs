@@ -623,6 +623,7 @@ mod selftest {
             vin_v: Some(if gamma { 5.12 } else { 12.05 }),
             nominal_v: if gamma { 5.0 } else { 12.0 },
             phases: PhaseReadings::NotStacked,
+            cpu: None,
         };
         let f = FanReadings {
             duty_before: 59,
