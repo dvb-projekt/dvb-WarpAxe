@@ -226,6 +226,10 @@ static FAN_BOOST: Mutex<Option<(u8, Instant)>> = Mutex::new(None);
 /// The board's fan runs through a thermal chip that did not answer at
 /// start (`fan_chip_gone`): the chips stay off until a restart.
 static FAN_CHIP_MISSING: AtomicBool = AtomicBool::new(false);
+/// A board whose only guard is its thermistor (the NerdNOS: no fan, no
+/// regulator readings) could not set up the ADC that reads it: the chip
+/// stays in reset until a restart.
+static NO_TEMP_SENSOR: AtomicBool = AtomicBool::new(false);
 /// The core regulator lost its settings: the next switch-on runs its
 /// init again before the voltage (`Regulator::reinit`).
 static VR_REINIT: AtomicBool = AtomicBool::new(false);
@@ -555,7 +559,10 @@ pub fn overheat() -> bool {
 /// refused ([`choice_blocked`]: nothing but a restart or another choice
 /// lets them on again).
 pub fn shutdown() -> bool {
-    SHUTDOWN.load(Ordering::Relaxed) || choice_blocked() || fan_chip_missing()
+    SHUTDOWN.load(Ordering::Relaxed)
+        || choice_blocked()
+        || fan_chip_missing()
+        || NO_TEMP_SENSOR.load(Ordering::Relaxed)
 }
 
 /// Where the board choice stands. `None` while no board is chosen (the
@@ -1948,6 +1955,10 @@ fn start_nerdnos(profile: &'static Profile, cfg: warpaxe_board::ntc::Config) {
             Some(Thermal::Ntc { temp: r, vcore })
         }
         None => {
+            // Nothing else guards this board (no fan, no regulator
+            // readings): without its thermistor the chip stays off.
+            log::error!("board: thermistor ADC failed: no temperature, the chip stays off");
+            NO_TEMP_SENSOR.store(true, Ordering::Relaxed);
             update(|s| {
                 s.has_thermal = false;
                 s.last_error = "ntc: adc failed".into();
@@ -2746,9 +2757,13 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
             }
             dark_hot_full = dark_hot && !rail_on && !shutdown();
             let hot_vr = vr_temp.is_some_and(|c| c as f32 > profile.vr_stop_c);
-            let blind = sensor.blind(TEMP_LOST_S);
+            // A board with neither a fan nor regulator readings (the
+            // NerdNOS) has nothing else to guard it: a sensor that has
+            // never read stops the chips as one that went silent does.
+            let unguarded = !profile.has_fan() && !vr_temp_seen && vr_temp.is_none();
+            let blind = sensor.blind(TEMP_LOST_S) || (unguarded && sensor.never(TEMP_LOST_S));
             let temp_lost_s = sensor.lost_s();
-            if sensor.never(TEMP_LOST_S) && !no_sensor_warned {
+            if sensor.never(TEMP_LOST_S) && !unguarded && !no_sensor_warned {
                 no_sensor_warned = true;
                 log::warn!(
                     "board: no chip temperature since boot ({temp_lost_s} s): running without the chip limit, fans at full"

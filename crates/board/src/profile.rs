@@ -1416,7 +1416,10 @@ pub const Q1373: Profile = Profile {
     voltage_options: &[],
     abs_max_frequency_mhz: 0,
     abs_min_core_mv: 0,
-    abs_max_core_mv: 0,
+    // The BM1373's ceiling, as on the Naja Duo (the maker's documented
+    // overclock): the TPS53647/53667 window alone would take 1400 mV.
+    // Set before 1.0, so that it is not a refusal a 1.x adds (docs/28).
+    abs_max_core_mv: 1120,
     // NerdOS v1.1.1 drives a W5500 on the QAxe pins here too (`nerdqx.h`,
     // no HAT when the TMP451 mux is fitted); not part of WarpAxe's first
     // Ethernet round, which covers the boards that have run here.
