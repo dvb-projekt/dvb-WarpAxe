@@ -90,41 +90,45 @@ pub fn write_origin_ok(origin: Option<&str>, host: Option<&str>) -> bool {
     let Some(host) = host.map(str::trim).filter(|h| !h.is_empty()) else {
         return false;
     };
-    let (scheme, rest) = match origin.split_once("://") {
-        Some(p) => p,
-        None => return false,
-    };
-    let default_port = match scheme.to_ascii_lowercase().as_str() {
-        "http" => "80",
-        "https" => "443",
-        _ => return false,
+    let (rest, default_port) = if let Some(r) = strip_prefix_ci(origin, "http://") {
+        (r, "80")
+    } else if let Some(r) = strip_prefix_ci(origin, "https://") {
+        (r, "443")
+    } else {
+        return false;
     };
     if rest.is_empty() || rest.contains('/') {
         return false;
     }
-    // Compare host and port, a default port spelled out or left away
-    // alike ("a:80" is "a" over http).
-    fn split(hp: &str, default_port: &str) -> (String, String) {
-        let hp = hp.to_ascii_lowercase();
-        let (h, p) = if let Some(end) = hp.strip_prefix('[').and_then(|r| r.find(']')) {
-            let h = hp[..end + 2].to_string();
-            let p = hp[end + 2..].strip_prefix(':').unwrap_or("").to_string();
-            (h, p)
-        } else {
-            match hp.rsplit_once(':') {
-                Some((h, p)) => (h.to_string(), p.to_string()),
-                None => (hp.clone(), String::new()),
-            }
-        };
-        let p = if p.is_empty() {
-            default_port.to_string()
-        } else {
-            p
-        };
-        (h.trim_end_matches('.').to_string(), p)
+    // Host and port alike, a default port spelled out or left away alike
+    // ("a:80" is "a" over http); the miner serves plain HTTP, so a Host
+    // without a port is port 80. No allocation: this runs on every write.
+    let (oh, op) = split_host_port(rest);
+    let (hh, hp) = split_host_port(host);
+    oh.trim_end_matches('.')
+        .eq_ignore_ascii_case(hh.trim_end_matches('.'))
+        && op.unwrap_or(default_port) == hp.unwrap_or("80")
+}
+
+fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &s[prefix.len()..])
+}
+
+/// `host[:port]` or `[v6][:port]` into the host and the port, if any.
+fn split_host_port(hp: &str) -> (&str, Option<&str>) {
+    if hp.starts_with('[') {
+        match hp.find(']') {
+            Some(end) => (&hp[..=end], hp[end + 1..].strip_prefix(':')),
+            None => (hp, None),
+        }
+    } else {
+        match hp.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (hp, None),
+        }
     }
-    // The miner serves plain HTTP: a Host without a port is port 80.
-    split(rest, default_port) == split(host, "80")
 }
 
 /// The order of the attempts: IPv6 and IPv4 addresses alternating,

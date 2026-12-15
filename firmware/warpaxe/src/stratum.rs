@@ -1625,9 +1625,11 @@ fn session(
                     if let Some(job_id) = req.params.get(1).and_then(|v| v.as_str()) {
                         let mut p = pending.lock().unwrap();
                         // A pool that answers no submit would let this
-                        // grow for the whole session: keep the last 1024.
+                        // grow for the whole session: at 1024 unanswered
+                        // it starts over (a late answer is then logged
+                        // without its job id).
                         if p.len() >= 1024 {
-                            p.retain(|&k, _| k.saturating_add(1024) > req.id);
+                            p.clear();
                         }
                         p.insert(req.id, job_id.to_string());
                     }
@@ -1863,8 +1865,11 @@ fn session(
             Incoming::Unparsed(l) => {
                 // By characters: a byte cut inside a multi-byte
                 // character would panic on a pool's own line.
-                let head: String = l.chars().take(80).collect();
-                log::warn!("stratum: unparsed line: {head}")
+                let mut end = l.len().min(80);
+                while !l.is_char_boundary(end) {
+                    end -= 1;
+                }
+                log::warn!("stratum: unparsed line: {}", &l[..end])
             }
         }
     }

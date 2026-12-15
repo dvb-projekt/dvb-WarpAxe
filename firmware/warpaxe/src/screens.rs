@@ -227,10 +227,9 @@ fn short_worker(user: &str) -> String {
         // By characters: the worker is free text, a byte cut inside a
         // multi-byte character would panic.
         Some((addr, name)) if addr.chars().count() > 12 => {
-            let head: String = addr.chars().take(4).collect();
-            let n = addr.chars().count();
-            let tail: String = addr.chars().skip(n - 6).collect();
-            format!("{head}…{tail}.{name}")
+            let head = addr.char_indices().nth(4).map_or(0, |(i, _)| i);
+            let tail = addr.char_indices().rev().nth(5).map_or(0, |(i, _)| i);
+            format!("{}…{}.{}", &addr[..head], &addr[tail..], name)
         }
         _ => user.to_string(),
     }

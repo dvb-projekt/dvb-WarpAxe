@@ -2000,26 +2000,36 @@ impl Counted<'_> {
             // Everything that changes something: refused when a browser
             // sends it from a page on another site (write_origin_ok).
             self.0.fn_handler(uri, method, move |req| {
-                let ok = warpaxe_stratum::dial::write_origin_ok(
-                    req.header("Origin"),
-                    req.header("Host"),
-                );
-                if !ok {
-                    REFUSED_ORIGIN.fetch_add(1, Ordering::Relaxed);
-                    log::warn!(
-                        "api: refused {}: Origin {:?} is not this miner",
-                        req.uri(),
-                        req.header("Origin").unwrap_or("")
-                    );
-                    if let Ok(mut r) = req.into_response(403, None, &[]) {
-                        let _ = r.write_all(b"refused: request from a page on another site\n");
-                    }
+                // Both halves out of line: this closure is built once per
+                // route, so it stays a call and a branch.
+                if !origin_ok(&req) {
+                    refuse_origin(req);
                     return Ok(());
                 }
                 f(req)
             })?;
         }
         Ok(self)
+    }
+}
+
+/// The `Origin` check of a write request (`write_origin_ok`).
+#[inline(never)]
+fn origin_ok(req: &Request<&mut esp_idf_svc::http::server::EspHttpConnection<'_>>) -> bool {
+    warpaxe_stratum::dial::write_origin_ok(req.header("Origin"), req.header("Host"))
+}
+
+/// Answer a write request from a page on another site with 403.
+#[inline(never)]
+fn refuse_origin(req: Request<&mut esp_idf_svc::http::server::EspHttpConnection<'_>>) {
+    REFUSED_ORIGIN.fetch_add(1, Ordering::Relaxed);
+    log::warn!(
+        "api: refused {}: Origin {:?} is not this miner",
+        req.uri(),
+        req.header("Origin").unwrap_or("")
+    );
+    if let Ok(mut r) = req.into_response(403, None, &[]) {
+        let _ = r.write_all(b"refused: request from a page on another site\n");
     }
 }
 
