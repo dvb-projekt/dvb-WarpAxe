@@ -74,6 +74,59 @@ pub fn ipv6_peer_is_local(peer: core::net::Ipv6Addr, own: &[core::net::Ipv6Addr]
         || own.iter().any(|a| a.segments()[..4] == seg[..4])
 }
 
+/// Whether a request that changes something (any method but GET/HEAD)
+/// may run, judged by its `Origin` and `Host` headers. A browser sends
+/// `Origin` with every such request; a page on another site would
+/// otherwise reach the miner through its user's browser (`fetch` with
+/// `mode: "no-cors"` needs no preflight, also for a firmware upload).
+/// Without `Origin` (curl, WarpTune, scripts) the request runs; with
+/// one, only when the origin's host (and port) is the `Host` the
+/// request was sent to, as for the miner's own web UI. `Origin: null`
+/// (a file, a sandboxed frame) does not run.
+pub fn write_origin_ok(origin: Option<&str>, host: Option<&str>) -> bool {
+    let Some(origin) = origin.map(str::trim) else {
+        return true;
+    };
+    let Some(host) = host.map(str::trim).filter(|h| !h.is_empty()) else {
+        return false;
+    };
+    let (scheme, rest) = match origin.split_once("://") {
+        Some(p) => p,
+        None => return false,
+    };
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "http" => "80",
+        "https" => "443",
+        _ => return false,
+    };
+    if rest.is_empty() || rest.contains('/') {
+        return false;
+    }
+    // Compare host and port, a default port spelled out or left away
+    // alike ("a:80" is "a" over http).
+    fn split(hp: &str, default_port: &str) -> (String, String) {
+        let hp = hp.to_ascii_lowercase();
+        let (h, p) = if let Some(end) = hp.strip_prefix('[').and_then(|r| r.find(']')) {
+            let h = hp[..end + 2].to_string();
+            let p = hp[end + 2..].strip_prefix(':').unwrap_or("").to_string();
+            (h, p)
+        } else {
+            match hp.rsplit_once(':') {
+                Some((h, p)) => (h.to_string(), p.to_string()),
+                None => (hp.clone(), String::new()),
+            }
+        };
+        let p = if p.is_empty() {
+            default_port.to_string()
+        } else {
+            p
+        };
+        (h.trim_end_matches('.').to_string(), p)
+    }
+    // The miner serves plain HTTP: a Host without a port is port 80.
+    split(rest, default_port) == split(host, "80")
+}
+
 /// The order of the attempts: IPv6 and IPv4 addresses alternating,
 /// IPv6 first (RFC 8305 §4, "first address family count" 1). Either list
 /// may be empty.
@@ -200,6 +253,78 @@ impl Race {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_origin_no_origin_runs() {
+        assert!(write_origin_ok(None, Some("192.0.2.10")));
+        assert!(write_origin_ok(None, None));
+    }
+
+    #[test]
+    fn write_origin_same_host_runs() {
+        assert!(write_origin_ok(
+            Some("http://192.0.2.10"),
+            Some("192.0.2.10")
+        ));
+        assert!(write_origin_ok(
+            Some("http://warpaxe.local"),
+            Some("WarpAxe.local")
+        ));
+        assert!(write_origin_ok(
+            Some("http://warpaxe.local."),
+            Some("warpaxe.local")
+        ));
+        assert!(write_origin_ok(
+            Some("http://192.0.2.10:80"),
+            Some("192.0.2.10")
+        ));
+        assert!(write_origin_ok(
+            Some("http://192.0.2.10"),
+            Some("192.0.2.10:80")
+        ));
+        assert!(write_origin_ok(
+            Some("http://192.0.2.10:8080"),
+            Some("192.0.2.10:8080")
+        ));
+        assert!(write_origin_ok(Some("http://[fe80::1]"), Some("[fe80::1]")));
+        assert!(write_origin_ok(
+            Some("http://[fe80::1]:80"),
+            Some("[FE80::1]")
+        ));
+    }
+
+    #[test]
+    fn write_origin_other_site_refused() {
+        assert!(!write_origin_ok(
+            Some("http://evil.example"),
+            Some("192.0.2.10")
+        ));
+        assert!(!write_origin_ok(
+            Some("https://192.0.2.10"),
+            Some("192.0.2.10")
+        ));
+        assert!(!write_origin_ok(
+            Some("http://192.0.2.10:8080"),
+            Some("192.0.2.10")
+        ));
+        assert!(!write_origin_ok(
+            Some("http://192.0.2.11"),
+            Some("192.0.2.10")
+        ));
+        assert!(!write_origin_ok(
+            Some("http://[fe80::2]"),
+            Some("[fe80::1]")
+        ));
+        assert!(!write_origin_ok(Some("null"), Some("192.0.2.10")));
+        assert!(!write_origin_ok(Some("file://"), Some("192.0.2.10")));
+        assert!(!write_origin_ok(Some("http://192.0.2.10"), None));
+        assert!(!write_origin_ok(Some("http://192.0.2.10"), Some("")));
+        assert!(!write_origin_ok(
+            Some("http://192.0.2.10/x"),
+            Some("192.0.2.10")
+        ));
+        assert!(!write_origin_ok(Some("http://"), Some("192.0.2.10")));
+    }
 
     #[test]
     fn ipv4_goes_first_only_after_silence_over_ipv6_with_both_families() {

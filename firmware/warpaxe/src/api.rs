@@ -1067,6 +1067,10 @@ pub fn handler_count() -> (usize, usize) {
     (HANDLERS.load(Ordering::Relaxed), MAX_URI_HANDLERS)
 }
 
+/// Write requests refused since boot because a browser sent them from
+/// a page on another site (`Counted::fn_handler`).
+pub static REFUSED_ORIGIN: AtomicUsize = AtomicUsize::new(0);
+
 /// Connections refused by [`local_only`] since boot.
 pub static IPV6_REFUSED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
@@ -1990,7 +1994,31 @@ impl Counted<'_> {
         E: std::fmt::Debug,
     {
         HANDLERS.fetch_add(1, Ordering::Relaxed);
-        self.0.fn_handler(uri, method, f)?;
+        if matches!(method, Method::Get | Method::Head) {
+            self.0.fn_handler(uri, method, f)?;
+        } else {
+            // Everything that changes something: refused when a browser
+            // sends it from a page on another site (write_origin_ok).
+            self.0.fn_handler(uri, method, move |req| {
+                let ok = warpaxe_stratum::dial::write_origin_ok(
+                    req.header("Origin"),
+                    req.header("Host"),
+                );
+                if !ok {
+                    REFUSED_ORIGIN.fetch_add(1, Ordering::Relaxed);
+                    log::warn!(
+                        "api: refused {}: Origin {:?} is not this miner",
+                        req.uri(),
+                        req.header("Origin").unwrap_or("")
+                    );
+                    if let Ok(mut r) = req.into_response(403, None, &[]) {
+                        let _ = r.write_all(b"refused: request from a page on another site\n");
+                    }
+                    return Ok(());
+                }
+                f(req)
+            })?;
+        }
         Ok(self)
     }
 }
