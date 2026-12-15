@@ -8,7 +8,7 @@
 //! assets: `warpaxe.bin` (one app image for every board; the board is
 //! configuration), `warpaxe.bin.sha256` and `warpaxe.bin.sig` (BIP-340
 //! Schnorr over the SHA-256, checked with [`RELEASE_KEY`]). A release
-//! without a signature is not installed (since 1.0; before, it
+//! without a signature is not installed (since v0.1.58; before, it
 //! installed marked unsigned).
 //!
 //! The T-Display-S3 (the devkit, no ASIC) updates the same way but
@@ -93,7 +93,7 @@ pub struct UpdateState {
     /// Download progress, percent.
     pub progress: u8,
     /// Outcome of the signature check of the last install: "" (none
-    /// yet), "verified", "missing" (no signature: not installed since 1.0;
+    /// yet), "verified", "missing" (no signature: not installed since v0.1.58;
     /// before, installed unsigned), "invalid".
     pub signature: String,
     /// What the running image was installed as by the online update and
@@ -255,7 +255,7 @@ fn check() {
                 }
             );
             update(|s| {
-                // An unsigned release is shown, not offered (since 1.0).
+                // An unsigned release is shown, not offered (since v0.1.58).
                 s.available = newer && r.tested_here && r.signed;
                 s.latest = Some(r);
                 s.phase = "idle".into();

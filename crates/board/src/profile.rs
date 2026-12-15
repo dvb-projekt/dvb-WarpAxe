@@ -2481,8 +2481,8 @@ mod tests {
 
     #[test]
     fn the_q1373_keeps_the_bm1373_ceiling() {
-        // Set before 1.0 (docs/28): a PATCH above it is refused, a stored
-        // value above it is brought down at boot.
+        // Set before 1.0 (docs/28): a PATCH above it is refused, and
+        // config::migrate stores a higher value as the ceiling at boot.
         assert_eq!(super::Q1373.abs_max_core_mv, 1120);
         let q = &super::Q1373;
         assert_eq!(q.stored_core_mv_fix(q.default_core_mv), None);

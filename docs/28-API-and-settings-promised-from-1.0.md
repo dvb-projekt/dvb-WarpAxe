@@ -198,7 +198,7 @@ send them and does not promise them.
   `stratum*`/`fallbackStratum*` keys and `/api/v1/pools`), and
   `overheat_mode` (WarpAxe: `POST /api/v1/overheat/reset`).
 - A browser on another origin cannot change anything. There is no CORS
-  preflight answer, on purpose, and since 1.0 every request but GET and
+  preflight answer, on purpose, and since v0.1.58 every request but GET and
   HEAD that a browser sends from a page on another site (its `Origin`
   header names a host other than the one in `Host`) is refused with 403:
   PATCH, every POST, PUT and DELETE, and the firmware upload, which a
@@ -208,9 +208,10 @@ send them and does not promise them.
   affected. Reading stays open: GET replies carry
   `Access-Control-Allow-Origin: *` for the swarm page of another miner.
   Not covered: a page that makes its own host name point at the miner
-  (DNS rebinding; many routers block it), and the web UI behind an HTTPS
-  reverse proxy, whose `Origin` names port 443 while the miner sees
-  port 80 (let the proxy pass `Host` as the browser sent it). Another
+  (DNS rebinding; many routers block it). Side effects: the web UI
+  behind an HTTPS reverse proxy cannot save, as its `Origin` names port
+  443 while the miner sees port 80, so every write gets 403 (have the proxy send `Host` with
+  the port, `<name>:443`, or open the miner directly). Another
   miner's AxeOS swarm page can no longer restart a WarpAxe.
   The miner's API is meant for the local network; it has no login, as
   AxeOS's.

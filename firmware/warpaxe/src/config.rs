@@ -1501,12 +1501,15 @@ pub fn migrate(profile: &warpaxe_board::Profile) {
             log::warn!("config: saving the chip stop failed: {e}");
         }
     }
-    // A Naja Duo's core voltage above its v0.1.45 ceiling of 1120 mV
-    // (stored by hand up to 1250 before): stored as the ceiling, for the
-    // same reason. Only the Naja's ceiling moved; other boards' stored
-    // values are left as they are.
+    // A core voltage above a ceiling that came after it was stored: the
+    // Naja Duo's 1120 mV (v0.1.45, stored by hand up to 1250 before) and
+    // the Q1373's 1120 mV (v0.1.58, up to 1400 before). Stored as the
+    // ceiling, for the same reason. Only these ceilings moved; other
+    // boards' stored values are left as they are.
     let cfg = get();
-    if profile.name == warpaxe_board::profile::BITAXE_NAJA_DUO.name {
+    if profile.name == warpaxe_board::profile::BITAXE_NAJA_DUO.name
+        || profile.name == warpaxe_board::profile::Q1373.name
+    {
         if let Some(fixed_mv) = profile.stored_core_mv_fix(cfg.core_voltage) {
             log::warn!(
                 "config: core voltage {} mV above this board's ceiling: stored as {fixed_mv} mV",
