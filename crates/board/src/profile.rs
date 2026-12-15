@@ -2484,8 +2484,9 @@ mod tests {
         // Set before 1.0 (docs/28): a PATCH above it is refused, a stored
         // value above it is brought down at boot.
         assert_eq!(super::Q1373.abs_max_core_mv, 1120);
-        assert!(super::Q1373.default_core_mv <= 1120);
-        assert!(super::Q1373.init_core_mv <= 1120);
+        let q = &super::Q1373;
+        assert_eq!(q.stored_core_mv_fix(q.default_core_mv), None);
+        assert_eq!(q.stored_core_mv_fix(q.init_core_mv), None);
         assert_eq!(super::Q1373.stored_core_mv_fix(1400), Some(1120));
     }
 }

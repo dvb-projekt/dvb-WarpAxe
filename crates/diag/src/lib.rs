@@ -56,7 +56,7 @@ mod isort_tests {
                 .collect();
             let mut a = v.clone();
             let mut b = v;
-            a.sort_by(|x, y| x.0.cmp(&y.0));
+            a.sort_by_key(|x| x.0);
             super::isort_by(&mut b, |x, y| x.0 < y.0);
             assert_eq!(a, b);
         }
