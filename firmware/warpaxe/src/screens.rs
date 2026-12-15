@@ -224,8 +224,13 @@ fn uptime(s: u64) -> String {
 
 fn short_worker(user: &str) -> String {
     match user.split_once('.') {
-        Some((addr, name)) if addr.len() > 12 => {
-            format!("{}…{}.{}", &addr[..4], &addr[addr.len() - 6..], name)
+        // By characters: the worker is free text, a byte cut inside a
+        // multi-byte character would panic.
+        Some((addr, name)) if addr.chars().count() > 12 => {
+            let head: String = addr.chars().take(4).collect();
+            let n = addr.chars().count();
+            let tail: String = addr.chars().skip(n - 6).collect();
+            format!("{head}…{tail}.{name}")
         }
         _ => user.to_string(),
     }

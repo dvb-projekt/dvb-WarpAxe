@@ -1623,7 +1623,13 @@ fn session(
                         _ => continue, // a share from before the protocol switch
                     };
                     if let Some(job_id) = req.params.get(1).and_then(|v| v.as_str()) {
-                        pending.lock().unwrap().insert(req.id, job_id.to_string());
+                        let mut p = pending.lock().unwrap();
+                        // A pool that answers no submit would let this
+                        // grow for the whole session: keep the last 1024.
+                        if p.len() >= 1024 {
+                            p.retain(|&k, _| k.saturating_add(1024) > req.id);
+                        }
+                        p.insert(req.id, job_id.to_string());
                     }
                     if stream.send(req.to_line().as_bytes()).is_err() {
                         break;
@@ -1855,7 +1861,10 @@ fn session(
             }
             Incoming::Other { method, params } => log::info!("stratum: {method} {params}"),
             Incoming::Unparsed(l) => {
-                log::warn!("stratum: unparsed line: {}", &l[..l.len().min(80)])
+                // By characters: a byte cut inside a multi-byte
+                // character would panic on a pool's own line.
+                let head: String = l.chars().take(80).collect();
+                log::warn!("stratum: unparsed line: {head}")
             }
         }
     }
@@ -1884,7 +1893,14 @@ fn record_reject(id: u64, job_id: &str, why: String) {
     let stale = why.contains("stale");
     update(|s| {
         s.shares_rejected += 1;
-        *s.reject_reasons.entry(why.clone()).or_insert(0) += 1;
+        // At most 16 reasons: a pool that puts numbers in its text would
+        // otherwise add one per reject, for as long as the miner runs.
+        let key = if s.reject_reasons.len() < 16 || s.reject_reasons.contains_key(&why) {
+            why.clone()
+        } else {
+            "other".to_string()
+        };
+        *s.reject_reasons.entry(key).or_insert(0) += 1;
         // Which job the pool refused, against the newest notify: tells a
         // late old-block share from a rebuild of the wrong job.
         s.last_reject = format!(
