@@ -197,12 +197,22 @@ send them and does not promise them.
   `pools`/`primaryPoolIndex`/`secondaryPoolIndex` (WarpAxe has the
   `stratum*`/`fallbackStratum*` keys and `/api/v1/pools`), and
   `overheat_mode` (WarpAxe: `POST /api/v1/overheat/reset`).
-- A browser on another origin cannot PATCH: there is no CORS preflight
-  answer, on purpose, so a web page a user opens cannot change the
-  miner's settings. This covers PATCH (a JSON body) only: a form POST
-  needs no preflight, so a page can still reach the POST routes
-  (restart, chips off, download mode, update install). The miner's
-  API is meant for the local network; it has no login, as AxeOS's.
+- A browser on another origin cannot change anything. There is no CORS
+  preflight answer, on purpose, and since 1.0 every request but GET and
+  HEAD that a browser sends from a page on another site (its `Origin`
+  header names a host other than the one in `Host`) is refused with 403:
+  PATCH, every POST, PUT and DELETE, and the firmware upload, which a
+  page could otherwise send with `fetch` and `mode: "no-cors"` without
+  any preflight. A request without `Origin` (curl, WarpTune, scripts,
+  tools that run on a server) and the miner's own web UI are not
+  affected. Reading stays open: GET replies carry
+  `Access-Control-Allow-Origin: *` for the swarm page of another miner.
+  The miner's API is meant for the local network; it has no login, as
+  AxeOS's.
+- A safety limit counts as a fix: a 1.x release may refuse a clock or
+  core voltage beyond what a board's chips or regulator can stand,
+  even when an earlier 1.x took it (the boards without a ceiling of
+  their own, the Bitaxe Gamma among them, take AxeOS's range).
 
 ## The stored settings
 

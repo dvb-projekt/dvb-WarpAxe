@@ -351,13 +351,13 @@ fn main() {
     }
     events::flush();
     // The core dump partition: a dump that would not fit is not written
-    // at all, and this firmware's dumps run 60–64 KB. The partition
+    // at all, and this firmware’s dumps run 60–71 KB. The partition
     // table is written by a USB flash only (the web flasher, the
     // factory image); an online update keeps the one in flash.
     let room = diag::core_dump_room();
     if room < diag::CORE_DUMP_ROOM_WANTED {
         log::warn!(
-            "core dump partition {} KB: this firmware's dumps run 60–64 KB, so a crash may leave none; a USB flash of this release's partition table makes it 256 KB (docs/12)",
+            "core dump partition {} KB: this firmware’s dumps run 60–71 KB, so a crash may leave none; a USB flash of this release's partition table makes it 256 KB (docs/12)",
             room / 1024
         );
     } else {

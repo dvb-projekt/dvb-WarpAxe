@@ -250,8 +250,9 @@ pub fn core_dump_room() -> u32 {
 }
 
 /// A core dump partition smaller than this leaves no room to spare:
-/// this firmware's dumps run 60–64 KB (four of them measured on
-/// 2026-10-23: 60,644 to 64,292 bytes, 18 to 24 tasks), and the writer
+/// this firmware’s dumps run 60–71 KB (four of them measured on
+/// 2026-10-23: 60,644 to 64,292 bytes, 18 to 24 tasks; one on a Nano
+/// on 2026-10-24: 70,852 bytes), and the writer
 /// stores nothing at all when the dump would not fit (docs/12).
 pub const CORE_DUMP_ROOM_WANTED: u32 = 128 * 1024;
 
