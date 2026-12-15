@@ -207,6 +207,11 @@ send them and does not promise them.
   tools that run on a server) and the miner's own web UI are not
   affected. Reading stays open: GET replies carry
   `Access-Control-Allow-Origin: *` for the swarm page of another miner.
+  Not covered: a page that makes its own host name point at the miner
+  (DNS rebinding; many routers block it), and the web UI behind an HTTPS
+  reverse proxy, whose `Origin` names port 443 while the miner sees
+  port 80 (let the proxy pass `Host` as the browser sent it). Another
+  miner's AxeOS swarm page can no longer restart a WarpAxe.
   The miner's API is meant for the local network; it has no login, as
   AxeOS's.
 - A safety limit counts as a fix: a 1.x release may refuse a clock or

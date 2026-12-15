@@ -65,7 +65,8 @@ pub fn to_hex(b: &[u8]) -> String {
 /// is ignored.
 pub fn from_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
     let s = s.trim();
-    if s.len() != 2 * N {
+    // Byte slicing below: a multi-byte character would panic there.
+    if s.len() != 2 * N || !s.is_ascii() {
         return None;
     }
     let mut out = [0u8; N];

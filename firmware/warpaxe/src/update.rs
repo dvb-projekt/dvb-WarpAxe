@@ -93,7 +93,8 @@ pub struct UpdateState {
     /// Download progress, percent.
     pub progress: u8,
     /// Outcome of the signature check of the last install: "" (none
-    /// yet), "verified", "missing" (installed unsigned), "invalid".
+    /// yet), "verified", "missing" (no signature: not installed since 1.0;
+    /// before, installed unsigned), "invalid".
     pub signature: String,
     /// What the running image was installed as by the online update and
     /// how its signature checked, e.g. "v0.1.3 verified"; empty for an
@@ -254,7 +255,8 @@ fn check() {
                 }
             );
             update(|s| {
-                s.available = newer && r.tested_here;
+                // An unsigned release is shown, not offered (since 1.0).
+                s.available = newer && r.tested_here && r.signed;
                 s.latest = Some(r);
                 s.phase = "idle".into();
             });
@@ -466,6 +468,11 @@ fn install() {
         });
         display::OTA_STATE.store(0, Ordering::Relaxed);
     };
+    if r.sig_url.is_none() {
+        // Refused before 2.8 MB are fetched for nothing.
+        update(|s| s.signature = "missing".into());
+        return fail(format!("{} carries no signature, not installed", r.tag));
+    }
     update(|s| {
         s.phase = "downloading".into();
         s.progress = 0;

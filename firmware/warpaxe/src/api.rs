@@ -1529,6 +1529,13 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
                 &json!({"shutdown": true, "error": "the fan chip did not answer at start; the chips stay off until a restart"}),
             );
         }
+        if board::no_temp_sensor() {
+            return reply_json(
+                req,
+                409,
+                &json!({"shutdown": true, "error": "the thermistor cannot be read; the chip stays off until a restart"}),
+            );
+        }
         board::set_shutdown(false);
         // Switched on, but still off while no pool answers: say so.
         reply_json(

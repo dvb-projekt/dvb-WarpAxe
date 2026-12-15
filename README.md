@@ -1057,8 +1057,8 @@ back at any time with `GET /api/v1/display/frame`.
   pill in the header on every page), and
   one click downloads, verifies (SHA-256 and the release signature: BIP-340
   Schnorr with the key built into the firmware, `warpaxe.bin.sig`) and
-  installs it. A release without a signature still installs for now and is
-  marked as unsigned; that tolerance ends once every release carries one.
+  installs it. A release without a signature is shown with a warning and
+  not installed (since 1.0; before, it installed marked as unsigned).
   Nothing installs by itself: an update restarts the miner. While an
   install is queued, downloading, verifying or flashing, a second one is
   refused (409), and the web UI disables the button on the click (since

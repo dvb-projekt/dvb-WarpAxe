@@ -2478,4 +2478,14 @@ mod tests {
         assert_eq!(BITAXE_GAMMA.ethernet_pins(false), None);
         assert_eq!(Q1373.ethernet_pins(false), None);
     }
+
+    #[test]
+    fn the_q1373_keeps_the_bm1373_ceiling() {
+        // Set before 1.0 (docs/28): a PATCH above it is refused, a stored
+        // value above it is brought down at boot.
+        assert_eq!(super::Q1373.abs_max_core_mv, 1120);
+        assert!(super::Q1373.default_core_mv <= 1120);
+        assert!(super::Q1373.init_core_mv <= 1120);
+        assert_eq!(super::Q1373.stored_core_mv_fix(1400), Some(1120));
+    }
 }

@@ -562,7 +562,7 @@ pub fn shutdown() -> bool {
     SHUTDOWN.load(Ordering::Relaxed)
         || choice_blocked()
         || fan_chip_missing()
-        || NO_TEMP_SENSOR.load(Ordering::Relaxed)
+        || no_temp_sensor()
 }
 
 /// Where the board choice stands. `None` while no board is chosen (the
@@ -636,6 +636,13 @@ pub fn choice_pending() -> bool {
 /// until a restart.
 pub fn fan_chip_missing() -> bool {
     FAN_CHIP_MISSING.load(Ordering::Relaxed)
+}
+
+/// The thermistor of a board that has nothing else to guard it could
+/// not be read at all (its ADC failed): the chip stays off until a
+/// restart.
+pub fn no_temp_sensor() -> bool {
+    NO_TEMP_SENSOR.load(Ordering::Relaxed)
 }
 
 /// A thermal chip that drives the board's fan failed its init: without
@@ -2883,7 +2890,10 @@ fn run(profile: &'static Profile, mut vr: Option<Regulator>, mut thermal: Option
                         vr_c: vr_temp.map(|c| c as f32),
                         vr_limit_c: profile.vr_stop_c,
                         vr_expected: vr_temp_seen,
-                        chip_expected: sensor.seen(),
+                        // An unguarded board (no fan, no regulator
+                        // readings) waits for a real reading too, also
+                        // when its sensor never read.
+                        chip_expected: sensor.seen() || unguarded,
                         // Off, and the sensor that read while the chips
                         // ran gives nothing now.
                         chip_dark_off: !rail_on && temp.is_none() && sensor.seen(),
