@@ -125,7 +125,7 @@ impl Scrubber {
     /// whole.
     fn ordered(&self) -> Vec<&(String, String)> {
         let mut r: Vec<&(String, String)> = self.rules.iter().collect();
-        r.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+        crate::isort_by(&mut r, |a, b| a.0.len() > b.0.len());
         r
     }
 

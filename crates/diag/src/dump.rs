@@ -49,7 +49,7 @@ impl DumpMasker {
             .filter(|t| t.len() >= MIN_LEN)
             .collect();
         // Longest first, so a text that contains another goes whole.
-        texts.sort_by_key(|t| std::cmp::Reverse(t.len()));
+        crate::isort_by(&mut texts, |a, b| a.len() > b.len());
         texts.dedup();
         DumpMasker {
             texts,

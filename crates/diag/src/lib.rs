@@ -26,3 +26,39 @@ pub mod events;
 pub mod heartbeat;
 pub mod restart;
 pub mod scrub;
+
+/// A stable sort for the short lists of this firmware (Wi-Fi scan,
+/// mDNS names, masking rules): the order `sort_by` gives, without the
+/// standard library's merge sort, which is instantiated anew for every
+/// element type and costs kilobytes of image each time (docs/16).
+/// Quadratic: for lists of a few hundred at most.
+pub fn isort_by<T>(v: &mut [T], mut less: impl FnMut(&T, &T) -> bool) {
+    for i in 1..v.len() {
+        let mut j = i;
+        while j > 0 && less(&v[j], &v[j - 1]) {
+            v.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod isort_tests {
+    #[test]
+    fn same_order_as_the_stable_sort() {
+        let mut seed = 7u32;
+        for n in 0..60 {
+            let v: Vec<(u8, usize)> = (0..n)
+                .map(|i| {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    ((seed >> 16) as u8 % 7, i)
+                })
+                .collect();
+            let mut a = v.clone();
+            let mut b = v;
+            a.sort_by(|x, y| x.0.cmp(&y.0));
+            super::isort_by(&mut b, |x, y| x.0 < y.0);
+            assert_eq!(a, b);
+        }
+    }
+}

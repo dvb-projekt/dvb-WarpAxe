@@ -140,7 +140,7 @@ pub fn wifi_scan() -> Result<serde_json::Value, String> {
             }
         }
     }
-    found.sort_by(|a, b| b.1.cmp(&a.1));
+    warpaxe_diag::isort_by(&mut found, |a, b| a.1 > b.1);
     Ok(json!({
         "networks": found.iter().map(|(s, r, a)| json!({"ssid": s, "rssi": r, "authmode": a})).collect::<Vec<_>>()
     }))

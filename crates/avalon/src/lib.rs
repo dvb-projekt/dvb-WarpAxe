@@ -516,7 +516,15 @@ pub fn scan_with<F>(
     let left = queue.lock().unwrap().len();
     let mut p = progress.lock().unwrap();
     p.skipped_time += left;
-    p.found.sort_by_key(|f| f.host);
+    // Insertion sort, same order: the standard one costs kilobytes of
+    // image per element type (docs/16), and the list is one subnet.
+    for i in 1..p.found.len() {
+        let mut j = i;
+        while j > 0 && p.found[j].host < p.found[j - 1].host {
+            p.found.swap(j, j - 1);
+            j -= 1;
+        }
+    }
     p.finished = true;
 }
 

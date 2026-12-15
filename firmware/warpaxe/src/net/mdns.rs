@@ -182,7 +182,7 @@ pub fn cable_gone(v4: Option<&str>, v6: &[String]) {
         names.push(now);
     }
     names.retain(|n| n.len() <= 63);
-    names.sort();
+    warpaxe_diag::isort_by(&mut names, |a, b| a < b);
     names.dedup();
     let addrs: Vec<std::net::IpAddr> = v4
         .into_iter()
