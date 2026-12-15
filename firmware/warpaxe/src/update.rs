@@ -8,8 +8,8 @@
 //! assets: `warpaxe.bin` (one app image for every board; the board is
 //! configuration), `warpaxe.bin.sha256` and `warpaxe.bin.sig` (BIP-340
 //! Schnorr over the SHA-256, checked with [`RELEASE_KEY`]). A release
-//! without a signature still installs for now, marked unsigned; that
-//! tolerance goes once every published release carries one.
+//! without a signature is not installed (since 1.0; before, it
+//! installed marked unsigned).
 //!
 //! The T-Display-S3 (the devkit, no ASIC) updates the same way but
 //! is offered only a release that ran on it: the release's fourth asset
@@ -423,7 +423,21 @@ fn get_once(
         if status != 200 {
             anyhow::bail!("{url}: HTTP {status}");
         }
+        // The whole announced length at once, and every growth as
+        // try_reserve: a Vec doubling from 2 to 4 MiB needs 6 MiB of
+        // PSRAM in one moment, and a failed allocation aborts. No room
+        // is a download error, as for an upload (api::read_body).
+        let no_room = |n: usize| anyhow::anyhow!("{url}: no room for {n} bytes");
         let mut body = Vec::new();
+        if let Some(len) = c
+            .header("Content-Length")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+        {
+            if len > max {
+                anyhow::bail!("{url}: larger than {max} bytes");
+            }
+            body.try_reserve_exact(len).map_err(|_| no_room(len))?;
+        }
         let mut buf = vec![0u8; 4096];
         loop {
             let n = c.read(&mut buf).inspect_err(|_| via.body_failed())?;
@@ -433,6 +447,7 @@ fn get_once(
             if body.len() + n > max {
                 anyhow::bail!("{url}: larger than {max} bytes");
             }
+            body.try_reserve(n).map_err(|_| no_room(body.len() + n))?;
             body.extend_from_slice(&buf[..n]);
             progress(body.len());
         }
@@ -510,11 +525,11 @@ fn install() {
             log::info!("update: {} signature verified", r.tag);
         }
         None => {
+            // Every published release is signed (tools/release-firmware.sh);
+            // one without a signature is refused, so that leaving the
+            // file out cannot get around the check.
             update(|s| s.signature = "missing".into());
-            log::warn!(
-                "update: {} carries no signature, installing unsigned",
-                r.tag
-            );
+            return fail(format!("{} carries no signature, not installed", r.tag));
         }
     }
     log::info!("update: {} verified (sha256 {got}), flashing", r.tag);
