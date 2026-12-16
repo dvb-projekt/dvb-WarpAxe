@@ -210,8 +210,11 @@ send them and does not promise them.
   Not covered: a page that makes its own host name point at the miner
   (DNS rebinding; many routers block it). Side effects: the web UI
   behind an HTTPS reverse proxy cannot save, as its `Origin` names port
-  443 while the miner sees port 80, so every write gets 403 (have the proxy send `Host` with
-  the port, `<name>:443`, or open the miner directly). Another
+  443 while the miner sees port 80, so every write gets 403. Have the
+  proxy send as `Host` the host name the browser uses, with the port
+  (`<name>:443`; nginx: `proxy_set_header Host $host:443`). Many
+  proxies send the miner's own address instead, which does not match.
+  Or open the miner directly. Another
   miner's AxeOS swarm page can no longer restart a WarpAxe.
   The miner's API is meant for the local network; it has no login, as
   AxeOS's.
