@@ -197,8 +197,8 @@ gets from AxeOS, NerdOS, ForgeOS and WarpAxe.
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/web-chip-clock.png" alt="Dashboard with clock per chip: the Fans card reads Clock (base) and lists each chip's clock with the offset in yellow and who set it; the hash counters show each chip's clock under its name" width="760"><br>
-  <em>Clock per chip (since v0.1.47) — while any chip runs at a clock other than the chain's, the Fans card reads "Clock (base)" and lists every chip with its clock, the offset in yellow and who set it and when; the hash counters show each chip's clock under its name. Offsets here are example values on a NerdQAxe++.</em>
+  <img src="docs/screenshots/web-chip-clock.png" alt="Dashboard with clock per chip: the Fans card reads Clock (base) and lists each chip's clock with the offset in yellow and who set it; the hash counters show each chip's clock under its name, and below them how many core groups of each chip still find nonces" width="760"><br>
+  <em>Clock per chip (since v0.1.47) — while any chip runs at a clock other than the chain's, the Fans card reads "Clock (base)" and lists every chip with its clock, the offset in yellow and who set it and when; the hash counters show each chip's clock under its name, and below them the core-group check (since v0.1.53). Offsets here are example values on a NerdQAxe++.</em>
 </p>
 
 <p align="center">
