@@ -39,6 +39,18 @@ Bitronics' comment in the board class says the second phase is
 transparent to firmware: only the master answers on PMBus (0x24), the
 slave gets its settings over the back channel (BCX).
 
+Bitronics confirmed by e-mail on 17 Dec 2026, in answer to ours of
+15 Dec: the two TPS546D24A are a 2-phase stack set by pin straps, only
+the master is visible on PMBus (0x24); they run 650 kHz with 40 A
+warning and 52 A fault; factory 550 MHz at 1040 mV (about 3.8 TH/s at
+about 50 W on their bench); device model `NerdAxeGaiaPro`; the display
+is flipped by default for the Pro case. The W5500 is on SPI with the
+same pins as the Gaia's Ethernet interposer, SCLK GPIO10, MOSI GPIO3,
+MISO GPIO16, CS GPIO21, reset by an RC circuit and INT not connected.
+That is exactly WarpAxe's `NERDHAT_GAIA` (`profile.rs`: no reset pin,
+no interrupt), so the Pro reuses it as it is. They asked us to test the
+board before listing it as supported.
+
 ## Bitronics' default pool
 
 The image carries the pool `pool.bitronics.com` and the user
@@ -135,7 +147,10 @@ That is WarpPool's text, not a firmware change.
   not include it; reading it needs a build, after the v1.0 cut.
 - A Gaia Pro to test on: bought, or a tester who sends the diagnostics
   file. Owner's decision.
-- The logo on the boot screen: asked Bitronics on 15 Dec, no answer yet.
+- The logo on the boot screen: Bitronics agreed by e-mail on 17 Dec 2026
+  that WarpAxe shows the Gaia Pro logo on the start-up screen, as for
+  the Gaia. Cut the wordmark from their Gaia Pro theme when the profile
+  is built, and record the consent in `docs/brand/nerd/README.md` then.
 - OC limits for the profile: written at PHASE = FFh they are the stack
   total. Bitronics uses 40/52 A total; take that as the ceiling, or stay
   lower until a measurement says otherwise.
